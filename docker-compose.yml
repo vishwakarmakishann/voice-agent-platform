@@ -1,0 +1,115 @@
+# Full stack in Docker: `make docker-up` (or `docker compose up --build`).
+# Reads .env for provider keys and settings; container-specific values are set below.
+name: voice-platform
+
+x-backend: &backend
+  build: ./backend
+  image: voice-platform-backend:local
+  env_file: .env
+  restart: unless-stopped
+  volumes:
+    - storage:/data/storage
+  environment: &backend-env
+    DATABASE_URL: postgresql://voice:${POSTGRES_PASSWORD:-voice}@postgres:5432/voice_platform
+    LIVEKIT_URL: ws://livekit:7880
+    STORAGE_LOCAL_DIR: /data/storage
+    AGENT_PROMPT_FILE: /app/src/voice_platform/agent/prompts/default.md
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: voice
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-voice}
+      POSTGRES_DB: voice_platform
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voice -d voice_platform"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    restart: unless-stopped
+    # Same settings as scripts/livekit-config.sh, adapted for the container.
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          port_range_start: 50000
+          port_range_end: 50100
+          use_external_ip: false
+          node_ip: ${LIVEKIT_NODE_IP:-127.0.0.1}
+        keys:
+          ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+        webhook:
+          api_key: ${LIVEKIT_API_KEY}
+          urls:
+            - http://api:8000/api/webhooks/livekit
+        room:
+          empty_timeout: 60
+          departure_timeout: 20
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "50000-50100:50000-50100/udp"
+
+  migrate:
+    <<: *backend
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    command: ["api"]
+    environment:
+      <<: *backend-env
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  agent:
+    <<: *backend
+    command: ["agent", "start"]
+    # Shares LiveKit's network namespace so the media address LiveKit advertises (LIVEKIT_NODE_IP,
+    # 127.0.0.1 by default) is reachable from the agent as well as from the host's browser.
+    network_mode: "service:livekit"
+    environment:
+      <<: *backend-env
+      LIVEKIT_URL: ws://127.0.0.1:7880
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      livekit: { condition: service_started }
+
+  analytics:
+    <<: *backend
+    command: ["analytics"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    build: ./frontend
+    image: voice-platform-web:local
+    restart: unless-stopped
+    environment:
+      API_INTERNAL_URL: http://api:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  storage:

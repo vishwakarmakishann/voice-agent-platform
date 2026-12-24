@@ -1,0 +1,28 @@
+# Development overrides: source is mounted into the containers and processes reload on change.
+#   make docker-dev   (docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build)
+services:
+  api:
+    command: ["api", "--reload"]
+    volumes:
+      - storage:/data/storage
+      - ./backend/src:/app/src
+  agent:
+    command: ["agent", "dev"]
+    volumes:
+      - storage:/data/storage
+      - ./backend/src:/app/src
+  analytics:
+    volumes:
+      - storage:/data/storage
+      - ./backend/src:/app/src
+  web:
+    build:
+      context: ./frontend
+      target: deps
+    command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
+    environment:
+      NODE_ENV: development
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next

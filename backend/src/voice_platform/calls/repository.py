@@ -1,0 +1,422 @@
+"""All database access for calls. Used by the API, the agent's persistence writer and analytics."""
+
+from __future__ import annotations
+
+import base64
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Literal
+
+from sqlalchemy import Text, and_, cast, func, or_, select, tuple_, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from voice_platform.db.base import utcnow
+from voice_platform.db.models import Call, CallError, CallToolCall, CallTurn
+from voice_platform.enums import AnalysisStatus, CallChannel, CallStatus, EndReason, TurnRole
+
+DeletedFilter = Literal["exclude", "only", "include"]
+_OPEN_STATUSES = (CallStatus.PENDING, CallStatus.IN_PROGRESS)
+
+
+# ---------------------------------------------------------------------------
+# Value objects
+# ---------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class TurnData:
+    position: int
+    role: TurnRole
+    text: str
+    interrupted: bool = False
+    offset_ms: int | None = None
+    transcription_delay_ms: float | None = None
+    end_of_turn_delay_ms: float | None = None
+    llm_ttft_ms: float | None = None
+    tts_ttfb_ms: float | None = None
+    e2e_latency_ms: float | None = None
+
+
+@dataclass(slots=True)
+class CallOutcome:
+    status: CallStatus
+    end_reason: EndReason
+    ended_at: datetime
+    duration_ms: int | None
+    analysis_status: AnalysisStatus
+    llm_input_tokens: int | None = None
+    llm_output_tokens: int | None = None
+    tts_characters: int | None = None
+    stt_audio_seconds: float | None = None
+    recording_key: str | None = None
+    recording_content_type: str | None = None
+    recording_size_bytes: int | None = None
+
+
+@dataclass(slots=True)
+class CallFilters:
+    status: CallStatus | None = None
+    channel: CallChannel | None = None
+    query: str | None = None
+    created_from: datetime | None = None
+    created_to: datetime | None = None
+    deleted: DeletedFilter = "exclude"
+
+
+def encode_cursor(call: Call) -> str:
+    raw = f"{call.created_at.isoformat()}|{call.id}"
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
+    try:
+        created, call_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|", 1)
+        return datetime.fromisoformat(created), uuid.UUID(call_id)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("Invalid cursor") from exc
+
+
+class CallRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.db = session
+
+    # -- creation & lifecycle (API + agent) ---------------------------------
+
+    async def create_web_call(self, room_name: str, created_by_user_id: uuid.UUID) -> Call:
+        call = Call(
+            room_name=room_name,
+            channel=CallChannel.WEB,
+            created_by_user_id=created_by_user_id,
+            status=CallStatus.PENDING,
+            analysis_status=AnalysisStatus.NOT_REQUESTED,
+        )
+        self.db.add(call)
+        await self.db.flush()
+        return call
+
+    async def get(self, call_id: uuid.UUID) -> Call | None:
+        return await self.db.get(Call, call_id)
+
+    async def start_call(
+        self,
+        call_id: uuid.UUID,
+        *,
+        room_name: str,
+        channel: CallChannel,
+        participant_identity: str | None,
+        models: dict[str, str],
+    ) -> None:
+        """Mark the call in progress. Creates the row if it does not exist (e.g. SIP calls)."""
+        call = await self.db.get(Call, call_id)
+        if call is None:
+            call = Call(
+                id=call_id,
+                room_name=room_name,
+                channel=channel,
+                status=CallStatus.PENDING,
+                analysis_status=AnalysisStatus.NOT_REQUESTED,
+            )
+            self.db.add(call)
+        call.status = CallStatus.IN_PROGRESS
+        call.started_at = utcnow()
+        call.participant_identity = participant_identity
+        for field, value in models.items():
+            setattr(call, field, value)
+
+    async def add_turn(self, call_id: uuid.UUID, turn: TurnData) -> None:
+        self.db.add(CallTurn(call_id=call_id, **_as_dict(turn)))
+        await self.db.execute(
+            update(Call).where(Call.id == call_id).values(turn_count=Call.turn_count + 1)
+        )
+
+    async def add_tool_call(
+        self,
+        call_id: uuid.UUID,
+        *,
+        after_position: int,
+        name: str,
+        arguments: Any,
+        output: str | None,
+        is_error: bool,
+    ) -> None:
+        self.db.add(
+            CallToolCall(
+                call_id=call_id,
+                after_position=after_position,
+                name=name,
+                arguments=arguments,
+                output=output,
+                is_error=is_error,
+            )
+        )
+
+    async def add_error(
+        self, call_id: uuid.UUID, *, source: str, message: str, recoverable: bool
+    ) -> None:
+        self.db.add(
+            CallError(call_id=call_id, source=source, message=message, recoverable=recoverable)
+        )
+        await self.db.execute(
+            update(Call).where(Call.id == call_id).values(error_count=Call.error_count + 1)
+        )
+
+    async def finalize(self, call_id: uuid.UUID, outcome: CallOutcome) -> None:
+        avg_e2e = (
+            select(func.avg(CallTurn.e2e_latency_ms))
+            .where(CallTurn.call_id == call_id)
+            .scalar_subquery()
+        )
+        values = _as_dict(outcome)
+        values["analysis_available_at"] = (
+            outcome.ended_at if outcome.analysis_status is AnalysisStatus.PENDING else None
+        )
+        await self.db.execute(
+            update(Call).where(Call.id == call_id).values(**values, avg_e2e_latency_ms=avg_e2e)
+        )
+
+    async def abandon_room(self, room_name: str) -> int:
+        """Close calls in a finished room that the agent never finalized. Returns rows changed."""
+        now = utcnow()
+        result = await self.db.execute(
+            update(Call)
+            .where(Call.room_name == room_name, Call.status.in_(_OPEN_STATUSES))
+            .values(
+                status=CallStatus.ABANDONED,
+                end_reason=EndReason.ABANDONED,
+                ended_at=now,
+                analysis_status=AnalysisStatus.SKIPPED,
+            )
+        )
+        return result.rowcount or 0  # type: ignore[attr-defined]
+
+    async def abandon_stale(self, pending_before: datetime, started_before: datetime) -> int:
+        """Close calls that never started, or ran longer than the maximum call duration."""
+        result = await self.db.execute(
+            update(Call)
+            .where(
+                or_(
+                    and_(Call.status == CallStatus.PENDING, Call.created_at < pending_before),
+                    and_(Call.status == CallStatus.IN_PROGRESS, Call.started_at < started_before),
+                )
+            )
+            .values(
+                status=CallStatus.ABANDONED,
+                end_reason=EndReason.ABANDONED,
+                ended_at=utcnow(),
+                analysis_status=AnalysisStatus.SKIPPED,
+            )
+        )
+        return result.rowcount or 0  # type: ignore[attr-defined]
+
+    # -- reads (API) ----------------------------------------------------------
+
+    async def list_calls(
+        self, filters: CallFilters, *, limit: int, cursor: str | None
+    ) -> tuple[list[Call], str | None]:
+        stmt = select(Call)
+        if filters.deleted == "exclude":
+            stmt = stmt.where(Call.deleted_at.is_(None))
+        elif filters.deleted == "only":
+            stmt = stmt.where(Call.deleted_at.is_not(None))
+        if filters.status:
+            stmt = stmt.where(Call.status == filters.status)
+        if filters.channel:
+            stmt = stmt.where(Call.channel == filters.channel)
+        if filters.created_from:
+            stmt = stmt.where(Call.created_at >= filters.created_from)
+        if filters.created_to:
+            stmt = stmt.where(Call.created_at < filters.created_to)
+        if filters.query:
+            like = f"%{_escape_like(filters.query)}%"
+            stmt = stmt.where(
+                or_(
+                    Call.room_name.ilike(like, escape="\\"),
+                    Call.participant_identity.ilike(like, escape="\\"),
+                    Call.summary.ilike(like, escape="\\"),
+                    cast(Call.id, Text).ilike(like, escape="\\"),
+                )
+            )
+        if cursor:
+            created, call_id = decode_cursor(cursor)
+            stmt = stmt.where(tuple_(Call.created_at, Call.id) < tuple_(created, call_id))
+        stmt = stmt.order_by(Call.created_at.desc(), Call.id.desc()).limit(limit + 1)
+        rows = list((await self.db.scalars(stmt)).all())
+        next_cursor = encode_cursor(rows[limit - 1]) if len(rows) > limit else None
+        return rows[:limit], next_cursor
+
+    async def get_detail(
+        self, call_id: uuid.UUID
+    ) -> tuple[Call, list[CallTurn], list[CallToolCall], list[CallError]] | None:
+        call = await self.db.get(Call, call_id)
+        if call is None:
+            return None
+        turns = (
+            await self.db.scalars(
+                select(CallTurn).where(CallTurn.call_id == call_id).order_by(CallTurn.position)
+            )
+        ).all()
+        tools = (
+            await self.db.scalars(
+                select(CallToolCall)
+                .where(CallToolCall.call_id == call_id)
+                .order_by(CallToolCall.id)
+            )
+        ).all()
+        errors = (
+            await self.db.scalars(
+                select(CallError).where(CallError.call_id == call_id).order_by(CallError.id)
+            )
+        ).all()
+        return call, list(turns), list(tools), list(errors)
+
+    async def set_deleted(self, call_id: uuid.UUID, deleted: bool) -> bool:
+        result = await self.db.execute(
+            update(Call).where(Call.id == call_id).values(deleted_at=utcnow() if deleted else None)
+        )
+        return bool(result.rowcount)  # type: ignore[attr-defined]
+
+    async def request_analysis(self, call_id: uuid.UUID) -> bool:
+        """Queue a finished call for (re-)analysis. Returns False if the call is still open."""
+        result = await self.db.execute(
+            update(Call)
+            .where(Call.id == call_id, Call.status.not_in(_OPEN_STATUSES))
+            .values(
+                analysis_status=AnalysisStatus.PENDING,
+                analysis_attempts=0,
+                analysis_error=None,
+                analysis_available_at=utcnow(),
+            )
+        )
+        return bool(result.rowcount)  # type: ignore[attr-defined]
+
+    # -- analytics queue ------------------------------------------------------
+
+    async def claim_for_analysis(self, batch_size: int) -> list[uuid.UUID]:
+        """Atomically move up to `batch_size` due calls to RUNNING. Safe with many workers."""
+        due = (
+            select(Call.id)
+            .where(
+                Call.analysis_status == AnalysisStatus.PENDING,
+                Call.analysis_available_at <= utcnow(),
+                Call.deleted_at.is_(None),
+            )
+            .order_by(Call.analysis_available_at)
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
+        )
+        result = await self.db.execute(
+            update(Call)
+            .where(Call.id.in_(due.scalar_subquery()))
+            .values(
+                analysis_status=AnalysisStatus.RUNNING,
+                analysis_attempts=Call.analysis_attempts + 1,
+                updated_at=utcnow(),
+            )
+            .returning(Call.id)
+        )
+        return list(result.scalars().all())
+
+    async def requeue_stuck_analysis(self, running_before: datetime) -> int:
+        """Return RUNNING jobs whose worker died back to the queue."""
+        result = await self.db.execute(
+            update(Call)
+            .where(Call.analysis_status == AnalysisStatus.RUNNING, Call.updated_at < running_before)
+            .values(analysis_status=AnalysisStatus.PENDING, analysis_available_at=utcnow())
+        )
+        return result.rowcount or 0  # type: ignore[attr-defined]
+
+    async def save_analysis(self, call_id: uuid.UUID, values: dict[str, Any]) -> None:
+        await self.db.execute(
+            update(Call)
+            .where(Call.id == call_id)
+            .values(
+                **values,
+                analysis_status=AnalysisStatus.COMPLETED,
+                analysis_error=None,
+                analyzed_at=utcnow(),
+            )
+        )
+
+    async def fail_analysis(
+        self, call_id: uuid.UUID, error: str, *, retry_after: timedelta | None
+    ) -> None:
+        await self.db.execute(
+            update(Call)
+            .where(Call.id == call_id)
+            .values(
+                analysis_status=AnalysisStatus.PENDING if retry_after else AnalysisStatus.FAILED,
+                analysis_available_at=utcnow() + retry_after if retry_after else None,
+                analysis_error=error[:2000],
+            )
+        )
+
+    # -- stats ----------------------------------------------------------------
+
+    async def stats(self, created_from: datetime, created_to: datetime) -> dict[str, Any]:
+        in_range = and_(
+            Call.created_at >= created_from, Call.created_at < created_to, Call.deleted_at.is_(None)
+        )
+
+        status_rows = await self.db.execute(
+            select(Call.status, func.count()).where(in_range).group_by(Call.status)
+        )
+        avg_duration = await self.db.scalar(
+            select(func.avg(Call.duration_ms)).where(in_range, Call.status == CallStatus.COMPLETED)
+        )
+
+        def _breakdown(column: Any) -> Any:
+            return (
+                select(column, func.count())
+                .where(in_range, Call.analysis_status == AnalysisStatus.COMPLETED)
+                .group_by(column)
+            )
+
+        sentiment = await self.db.execute(_breakdown(Call.sentiment))
+        resolution = await self.db.execute(_breakdown(Call.resolution))
+        satisfaction = await self.db.execute(_breakdown(Call.satisfaction))
+
+        latency: dict[str, dict[str, float | None]] = {}
+        for name, column in (
+            ("transcription_delay_ms", CallTurn.transcription_delay_ms),
+            ("end_of_turn_delay_ms", CallTurn.end_of_turn_delay_ms),
+            ("llm_ttft_ms", CallTurn.llm_ttft_ms),
+            ("tts_ttfb_ms", CallTurn.tts_ttfb_ms),
+            ("e2e_latency_ms", CallTurn.e2e_latency_ms),
+        ):
+            row = (
+                await self.db.execute(
+                    select(
+                        func.avg(column),
+                        func.percentile_cont(0.5).within_group(column),
+                        func.percentile_cont(0.95).within_group(column),
+                        func.count(column),
+                    )
+                    .join(Call, Call.id == CallTurn.call_id)
+                    .where(in_range)
+                )
+            ).one()
+            latency[name] = {"avg": row[0], "p50": row[1], "p95": row[2], "samples": row[3]}
+
+        day = func.date_trunc("day", Call.created_at)
+        per_day = await self.db.execute(
+            select(day, func.count()).where(in_range).group_by(day).order_by(day)
+        )
+
+        return {
+            "calls_by_status": {str(k): v for k, v in status_rows.all()},
+            "avg_duration_ms": avg_duration,
+            "sentiment": {str(k): v for k, v in sentiment.all() if k is not None},
+            "resolution": {str(k): v for k, v in resolution.all() if k is not None},
+            "satisfaction": {str(k): v for k, v in satisfaction.all() if k is not None},
+            "latency": latency,
+            "calls_per_day": [{"day": d, "count": c} for d, c in per_day.all()],
+        }
+
+
+def _as_dict(obj: Any) -> dict[str, Any]:
+    return {name: getattr(obj, name) for name in obj.__slots__}
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

@@ -1,0 +1,376 @@
+"""CallController: everything that happens during one call, as one object.
+
+Lifecycle:
+1. `start()` (from the LiveKit entrypoint) connects, builds the pipeline, wires events and starts
+   the AgentSession. Persistence is queued through `CallWriter`, never awaited on the audio path.
+2. LiveKit closes the session (caller hangs up, `end_call`, error or worker shutdown).
+3. `finalize()` (from LiveKit's `on_session_end` hook, which runs after the session and its
+   recorder are closed) stores the recording, writes the outcome and drains the writer.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from livekit import rtc
+from livekit.agents import (
+    Agent,
+    AgentSession,
+    AutoSubscribe,
+    JobContext,
+    llm,
+    room_io,
+)
+from livekit.agents.metrics import LLMModelUsage, STTModelUsage, TTSModelUsage
+from livekit.agents.voice.agent_session import RecordingOptions
+from livekit.agents.voice.events import (
+    CloseEvent,
+    CloseReason,
+    ConversationItemAddedEvent,
+    ErrorEvent,
+    FunctionToolsExecutedEvent,
+)
+
+from voice_platform.agent.events import EventPublisher
+from voice_platform.agent.persistence import CallWriter
+from voice_platform.agent.tools import build_tools
+from voice_platform.calls.repository import CallOutcome, CallRepository, TurnData
+from voice_platform.config import AgentSettings
+from voice_platform.db.engine import Database
+from voice_platform.enums import AnalysisStatus, CallChannel, CallStatus, EndReason, TurnRole
+from voice_platform.logging_setup import bind_call_id
+from voice_platform.providers import build_pipeline
+from voice_platform.storage import Storage, recording_key
+
+logger = logging.getLogger(__name__)
+
+# Where LiveKit Agents' built-in recorder writes the session audio (stereo Ogg/Opus: caller on one
+# channel, agent on the other). Verified for livekit-agents 1.9.x; the version is pinned.
+_RECORDING_FILENAME = "audio.ogg"
+
+_CLOSE_REASON_OUTCOME: dict[CloseReason, tuple[CallStatus, EndReason]] = {
+    CloseReason.PARTICIPANT_DISCONNECTED: (CallStatus.COMPLETED, EndReason.CALLER_HANGUP),
+    CloseReason.USER_INITIATED: (CallStatus.COMPLETED, EndReason.AGENT_HANGUP),
+    CloseReason.TASK_COMPLETED: (CallStatus.COMPLETED, EndReason.AGENT_HANGUP),
+    CloseReason.ERROR: (CallStatus.FAILED, EndReason.ERROR),
+    CloseReason.JOB_SHUTDOWN: (CallStatus.FAILED, EndReason.SYSTEM_SHUTDOWN),
+}
+
+_ERROR_SOURCES = {"llm_error": "llm", "stt_error": "stt", "tts_error": "tts"}
+
+
+def _ms(seconds: float | None) -> float | None:
+    return round(seconds * 1000, 1) if seconds is not None else None
+
+
+def parse_job_metadata(raw: str | None) -> tuple[uuid.UUID, CallChannel]:
+    """The API dispatches web calls with {"call_id": ...}. Anything else gets a new call id."""
+    if raw:
+        try:
+            data = json.loads(raw)
+            return uuid.UUID(str(data["call_id"])), CallChannel(data.get("channel", "web"))
+        except (ValueError, KeyError, TypeError):
+            logger.warning("Ignoring invalid job metadata")
+    return uuid.uuid4(), CallChannel.OTHER
+
+
+class CallController:
+    def __init__(self, ctx: JobContext, settings: AgentSettings, storage: Storage) -> None:
+        self.ctx = ctx
+        self.settings = settings
+        self.storage = storage
+        self.call_id, self.channel = parse_job_metadata(ctx.job.metadata)
+        self.db = Database(settings, pool_size=1, max_overflow=1)
+        self.writer = CallWriter(self.db, self.call_id)
+        self.session: AgentSession | None = None
+        self._events: EventPublisher | None = None
+        self._started_monotonic: float | None = None
+        self._started_wall: float | None = None
+        self._position = 0
+        self._has_user_turn = False
+        self._close_reason: CloseReason | None = None
+        self._failed_before_start = False
+
+    # ------------------------------------------------------------------ start
+
+    async def start(self) -> None:
+        bind_call_id(str(self.call_id))
+        try:
+            await self._start()
+        except Exception as exc:
+            self._failed_before_start = True
+            self._record_error("startup", str(exc), recoverable=False)
+            logger.exception("Call failed to start")
+            raise
+
+    async def _start(self) -> None:
+        await self.ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
+        self._events = EventPublisher(self.ctx.room)
+        participant = await self.ctx.wait_for_participant()
+        channel = (
+            CallChannel.SIP
+            if participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
+            else self.channel
+        )
+
+        pipeline = build_pipeline(self.settings)
+        models = {
+            "stt_provider": pipeline.stt_ref.provider,
+            "stt_model": pipeline.stt_ref.model,
+            "llm_provider": pipeline.llm_ref.provider,
+            "llm_model": pipeline.llm_ref.model,
+            "tts_provider": pipeline.tts_ref.provider,
+            "tts_model": pipeline.tts_ref.model,
+        }
+        room_name = self.ctx.room.name
+        identity = participant.identity
+
+        async def write_start(repo: CallRepository) -> None:
+            await repo.start_call(
+                self.call_id,
+                room_name=room_name,
+                channel=channel,
+                participant_identity=identity,
+                models=models,
+            )
+
+        self.writer.submit("call start", write_start)
+        self._started_monotonic = time.monotonic()
+        self._started_wall = time.time()
+
+        session: AgentSession = AgentSession(
+            stt=pipeline.stt,
+            llm=pipeline.llm,
+            tts=pipeline.tts,
+            vad=self.ctx.proc.userdata["vad"],
+            **self._turn_handling_kwargs(),
+        )
+        self.session = session
+        session.on("conversation_item_added", self._on_item_added)
+        session.on("function_tools_executed", self._on_tools_executed)
+        session.on("error", self._on_error)
+        session.on("close", self._on_close)
+
+        instructions = self.settings.agent_prompt_file.read_text(encoding="utf-8").strip()
+        await session.start(
+            agent=Agent(instructions=instructions, tools=build_tools(self.settings)),
+            room=self.ctx.room,
+            room_options=room_io.RoomOptions(
+                participant_identity=identity,
+                # The room is per call: when the caller leaves or the agent ends the call, close it.
+                delete_room_on_close=True,
+            ),
+            record=RecordingOptions(
+                audio=self.settings.recording_enabled, transcript=False, traces=False, logs=False
+            ),
+        )
+        logger.info("Call started", extra={"room": room_name, "channel": channel.value})
+        if self.settings.agent_greeting:
+            session.say(self.settings.agent_greeting)
+
+    def _turn_handling_kwargs(self) -> dict[str, Any]:
+        s = self.settings
+        turn_handling: dict[str, Any] = {}
+        if s.turn_detection is not None:
+            turn_handling["turn_detection"] = s.turn_detection
+        endpointing = {
+            k: v
+            for k, v in (
+                ("min_delay", s.endpointing_min_delay),
+                ("max_delay", s.endpointing_max_delay),
+            )
+            if v is not None
+        }
+        if endpointing:
+            turn_handling["endpointing"] = endpointing
+        interruption = {
+            k: v
+            for k, v in (
+                ("mode", s.interruption_mode),
+                ("min_duration", s.interruption_min_duration),
+            )
+            if v is not None
+        }
+        if interruption:
+            turn_handling["interruption"] = interruption
+        if s.preemptive_generation is not None:
+            turn_handling["preemptive_generation"] = {"enabled": s.preemptive_generation}
+        return {"turn_handling": turn_handling} if turn_handling else {}
+
+    # ----------------------------------------------------------------- events
+
+    def _on_item_added(self, event: ConversationItemAddedEvent) -> None:
+        item = event.item
+        if not isinstance(item, llm.ChatMessage) or item.role not in ("user", "assistant"):
+            return
+        text = (item.text_content or "").strip()
+        if not text:
+            return
+        self._position += 1
+        role = TurnRole.USER if item.role == "user" else TurnRole.ASSISTANT
+        self._has_user_turn |= role is TurnRole.USER
+        metrics = item.metrics or {}
+        offset = (
+            int((item.created_at - self._started_wall) * 1000)
+            if self._started_wall is not None
+            else None
+        )
+        turn = TurnData(
+            position=self._position,
+            role=role,
+            text=text,
+            interrupted=item.interrupted,
+            offset_ms=max(offset, 0) if offset is not None else None,
+            transcription_delay_ms=_ms(metrics.get("transcription_delay")),
+            end_of_turn_delay_ms=_ms(metrics.get("end_of_turn_delay")),
+            llm_ttft_ms=_ms(metrics.get("llm_node_ttft")),
+            tts_ttfb_ms=_ms(metrics.get("tts_node_ttfb")),
+            e2e_latency_ms=_ms(metrics.get("e2e_latency")),
+        )
+
+        async def write(repo: CallRepository) -> None:
+            await repo.add_turn(self.call_id, turn)
+
+        self.writer.submit(f"turn {turn.position}", write)
+
+    def _on_tools_executed(self, event: FunctionToolsExecutedEvent) -> None:
+        for call, output in zip(event.function_calls, event.function_call_outputs, strict=False):
+            try:
+                arguments: Any = json.loads(call.arguments) if call.arguments else {}
+            except json.JSONDecodeError:
+                arguments = {"raw": call.arguments}
+            result = output.output if output is not None else None
+            is_error = bool(output and output.is_error)
+            position = self._position
+            name = call.name
+
+            async def write(
+                repo: CallRepository,
+                name: str = name,
+                arguments: Any = arguments,
+                result: str | None = result,
+                is_error: bool = is_error,
+                position: int = position,
+            ) -> None:
+                await repo.add_tool_call(
+                    self.call_id,
+                    after_position=position,
+                    name=name,
+                    arguments=arguments,
+                    output=result,
+                    is_error=is_error,
+                )
+
+            self.writer.submit(f"tool {name}", write)
+            if self._events:
+                self._events.publish(
+                    "tool_call", name=name, arguments=arguments, output=result, is_error=is_error
+                )
+
+    def _on_error(self, event: ErrorEvent) -> None:
+        error = event.error
+        source = _ERROR_SOURCES.get(getattr(error, "type", ""), "session")
+        inner = getattr(error, "error", error)
+        recoverable = bool(getattr(error, "recoverable", False))
+        self._record_error(source, str(inner), recoverable=recoverable)
+        logger.error("Pipeline error from %s (recoverable=%s): %s", source, recoverable, inner)
+
+    def _on_close(self, event: CloseEvent) -> None:
+        self._close_reason = event.reason
+        logger.info("Session closed: %s", event.reason.value)
+
+    def _record_error(self, source: str, message: str, *, recoverable: bool) -> None:
+        async def write(repo: CallRepository) -> None:
+            await repo.add_error(
+                self.call_id, source=source, message=message, recoverable=recoverable
+            )
+
+        self.writer.submit(f"error from {source}", write)
+        if self._events:
+            self._events.publish("error", source=source, message=message, recoverable=recoverable)
+
+    # --------------------------------------------------------------- finalize
+
+    async def finalize(self) -> None:
+        """Called from LiveKit's on_session_end hook, after the session and recorder closed."""
+        bind_call_id(str(self.call_id))
+        try:
+            outcome = await self._build_outcome()
+
+            async def write(repo: CallRepository) -> None:
+                await repo.finalize(self.call_id, outcome)
+
+            self.writer.submit("call end", write)
+            logger.info(
+                "Call ended",
+                extra={"status": outcome.status.value, "end_reason": outcome.end_reason.value},
+            )
+        except Exception:
+            logger.exception("Failed to build the call outcome")
+        finally:
+            await self.writer.aclose(self.settings.call_finalize_timeout_seconds)
+            await self.db.dispose()
+
+    async def _build_outcome(self) -> CallOutcome:
+        if self._failed_before_start:
+            status, end_reason = CallStatus.FAILED, EndReason.ERROR
+        elif self._close_reason is not None:
+            status, end_reason = _CLOSE_REASON_OUTCOME[self._close_reason]
+        else:
+            status, end_reason = CallStatus.FAILED, EndReason.SYSTEM_SHUTDOWN
+
+        duration_ms = (
+            int((time.monotonic() - self._started_monotonic) * 1000)
+            if self._started_monotonic is not None
+            else None
+        )
+        outcome = CallOutcome(
+            status=status,
+            end_reason=end_reason,
+            ended_at=datetime.now(UTC),
+            duration_ms=duration_ms,
+            analysis_status=(
+                AnalysisStatus.PENDING if self._has_user_turn else AnalysisStatus.SKIPPED
+            ),
+        )
+        self._apply_usage(outcome)
+        await self._store_recording(outcome)
+        return outcome
+
+    def _apply_usage(self, outcome: CallOutcome) -> None:
+        if self.session is None:
+            return
+        llm_in = llm_out = tts_chars = 0
+        stt_seconds = 0.0
+        for usage in self.session.usage.model_usage:
+            if isinstance(usage, LLMModelUsage):
+                llm_in += usage.input_tokens
+                llm_out += usage.output_tokens
+            elif isinstance(usage, TTSModelUsage):
+                tts_chars += usage.characters_count
+            elif isinstance(usage, STTModelUsage):
+                stt_seconds += usage.audio_duration
+        outcome.llm_input_tokens = llm_in
+        outcome.llm_output_tokens = llm_out
+        outcome.tts_characters = tts_chars
+        outcome.stt_audio_seconds = round(stt_seconds, 2)
+
+    async def _store_recording(self, outcome: CallOutcome) -> None:
+        if not self.settings.recording_enabled:
+            return
+        source = self.ctx.session_directory / _RECORDING_FILENAME
+        if not source.is_file() or source.stat().st_size == 0:
+            logger.warning("No recording produced for this call")
+            return
+        key = recording_key(str(self.call_id))
+        try:
+            outcome.recording_size_bytes = await self.storage.put_file(key, source)
+            outcome.recording_key = key
+            outcome.recording_content_type = "audio/ogg"
+        except Exception:
+            logger.exception("Failed to store the call recording")

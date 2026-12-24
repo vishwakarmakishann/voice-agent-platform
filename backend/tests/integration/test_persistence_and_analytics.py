@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy import update
+
+from tests.factories import analytics_settings
+from voice_platform.agent.persistence import CallWriter
+from voice_platform.analytics import worker as worker_module
+from voice_platform.analytics.analyzer import AnalysisError, AnalysisResult
+from voice_platform.analytics.worker import AnalyticsWorker
+from voice_platform.calls.repository import CallOutcome, CallRepository, TurnData
+from voice_platform.config import ApiSettings
+from voice_platform.db.engine import Database
+from voice_platform.db.models import Call
+from voice_platform.enums import (
+    AnalysisStatus,
+    CallChannel,
+    CallStatus,
+    EndReason,
+    Resolution,
+    TurnRole,
+)
+
+
+async def _get(db: Database, call_id: uuid.UUID) -> Call:
+    async with db.session() as session:
+        call = await CallRepository(session).get(call_id)
+    assert call is not None
+    return call
+
+
+async def test_writer_applies_writes_in_order_and_drains(clean_db: Database) -> None:
+    """A SIP-style call: no row exists beforehand; the first write creates it."""
+    call_id = uuid.uuid4()
+    writer = CallWriter(clean_db, call_id)
+
+    async def start(repo: CallRepository) -> None:
+        await repo.start_call(
+            call_id,
+            room_name="sip-room",
+            channel=CallChannel.SIP,
+            participant_identity="+15550100",
+            models={"stt_provider": "deepgram"},
+        )
+
+    writer.submit("start", start)
+    for pos in range(1, 6):  # turns queued immediately: must never race the call row
+
+        async def turn(repo: CallRepository, pos: int = pos) -> None:
+            await repo.add_turn(
+                call_id, TurnData(pos, TurnRole.USER, f"t{pos}", e2e_latency_ms=100.0 * pos)
+            )
+
+        writer.submit(f"turn {pos}", turn)
+
+    async def end(repo: CallRepository) -> None:
+        await repo.finalize(
+            call_id,
+            CallOutcome(
+                status=CallStatus.COMPLETED,
+                end_reason=EndReason.CALLER_HANGUP,
+                ended_at=datetime.now(UTC),
+                duration_ms=1234,
+                analysis_status=AnalysisStatus.PENDING,
+            ),
+        )
+
+    writer.submit("end", end)
+    assert await writer.aclose(flush_timeout=10)
+    writer.submit("late", end)  # dropped, no error
+
+    call = await _get(clean_db, call_id)
+    assert call.channel is CallChannel.SIP and call.status is CallStatus.COMPLETED
+    assert call.turn_count == 5 and call.avg_e2e_latency_ms == 300
+    assert call.analysis_status is AnalysisStatus.PENDING and call.analysis_available_at
+
+
+async def test_writer_survives_a_failing_write(clean_db: Database) -> None:
+    call_id = uuid.uuid4()
+    writer = CallWriter(clean_db, call_id)
+
+    async def broken(repo: CallRepository) -> None:
+        raise RuntimeError("boom")
+
+    async def start(repo: CallRepository) -> None:
+        await repo.start_call(
+            call_id, room_name="r", channel=CallChannel.WEB, participant_identity=None, models={}
+        )
+
+    import voice_platform.agent.persistence as persistence
+
+    original = persistence._RETRY_DELAYS
+    persistence._RETRY_DELAYS = (0.0,)
+    try:
+        writer.submit("broken", broken)
+        writer.submit("start", start)
+        assert await writer.aclose(flush_timeout=10)
+    finally:
+        persistence._RETRY_DELAYS = original
+    assert (await _get(clean_db, call_id)).status is CallStatus.IN_PROGRESS
+
+
+async def _finished_call(
+    db: Database, *, analysis: AnalysisStatus = AnalysisStatus.PENDING
+) -> uuid.UUID:
+    async with db.session() as session:
+        repo = CallRepository(session)
+        call = await repo.create_web_call(f"room-{uuid.uuid4()}", None)  # type: ignore[arg-type]
+        call_id = call.id
+        await repo.add_turn(call_id, TurnData(1, TurnRole.USER, "Can you help?"))
+        await repo.finalize(
+            call_id,
+            CallOutcome(
+                status=CallStatus.COMPLETED,
+                end_reason=EndReason.CALLER_HANGUP,
+                ended_at=datetime.now(UTC) - timedelta(seconds=1),
+                duration_ms=1000,
+                analysis_status=analysis,
+            ),
+        )
+    return call_id
+
+
+@pytest.fixture
+def analytics(settings: ApiSettings, clean_db: Database) -> AnalyticsWorker:
+    s = analytics_settings(
+        database_url=settings.database_url.get_secret_value(),
+        analytics_max_attempts=2,
+        analytics_retry_base_seconds=0.01,
+    )
+    return AnalyticsWorker(s, clean_db)
+
+
+async def test_analytics_success(
+    analytics: AnalyticsWorker, clean_db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    call_id = await _finished_call(clean_db)
+    skipped = await _finished_call(clean_db, analysis=AnalysisStatus.SKIPPED)
+    seen: list[str] = []
+
+    async def fake_analyze(_: Any, transcript: str) -> AnalysisResult:
+        seen.append(transcript)
+        return AnalysisResult(
+            summary="Asked for help.",
+            sentiment="neutral",
+            satisfaction="neutral",
+            resolution="unresolved",
+            resolution_notes="Hung up early.",
+        )
+
+    monkeypatch.setattr(worker_module, "analyze", fake_analyze)
+    assert await analytics.run_once() == 1
+    assert "User: Can you help?" in seen[0]
+    call = await _get(clean_db, call_id)
+    assert call.analysis_status is AnalysisStatus.COMPLETED
+    assert call.resolution is Resolution.UNRESOLVED and call.analyzed_at
+    assert (await _get(clean_db, skipped)).analysis_status is AnalysisStatus.SKIPPED
+    assert await analytics.run_once() == 0
+
+
+async def test_analytics_retries_then_fails(
+    analytics: AnalyticsWorker, clean_db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    call_id = await _finished_call(clean_db)
+
+    async def failing(_: Any, __: str) -> AnalysisResult:
+        raise AnalysisError("bad json")
+
+    monkeypatch.setattr(worker_module, "analyze", failing)
+    assert await analytics.run_once() == 1
+    call = await _get(clean_db, call_id)
+    assert call.analysis_status is AnalysisStatus.PENDING and call.analysis_attempts == 1
+    import asyncio
+
+    await asyncio.sleep(0.05)
+    assert await analytics.run_once() == 1
+    call = await _get(clean_db, call_id)
+    assert call.analysis_status is AnalysisStatus.FAILED and "bad json" in (
+        call.analysis_error or ""
+    )
+
+
+async def test_housekeeping_abandons_stale_calls(
+    analytics: AnalyticsWorker, clean_db: Database
+) -> None:
+    async with clean_db.session() as session:
+        repo = CallRepository(session)
+        stale = (await repo.create_web_call("never-joined", None)).id  # type: ignore[arg-type]
+        fresh = (await repo.create_web_call("just-created", None)).id  # type: ignore[arg-type]
+        await session.execute(
+            update(Call)
+            .where(Call.id == stale)
+            .values(created_at=datetime.now(UTC) - timedelta(hours=1))
+        )
+    await analytics.run_once()
+    assert (await _get(clean_db, stale)).status is CallStatus.ABANDONED
+    assert (await _get(clean_db, fresh)).status is CallStatus.PENDING

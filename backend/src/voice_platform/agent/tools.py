@@ -1,0 +1,34 @@
+"""Tools available to the agent, enabled by name through AGENT_TOOLS."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from livekit.agents import llm
+from livekit.agents.beta.tools import EndCallTool
+
+from voice_platform.config import AgentSettings
+
+
+def _current_time_tool(tz: ZoneInfo) -> llm.Tool:
+    @llm.function_tool
+    async def get_current_time() -> str:
+        """Get the current local date and time. Use when the user asks for the time, day or date."""
+        now = datetime.now(tz)
+        return now.strftime(f"%A %d %B %Y, %H:%M ({tz.key})")
+
+    return get_current_time
+
+
+def build_tools(settings: AgentSettings) -> list[llm.Tool | llm.Toolset]:
+    tools: list[llm.Tool | llm.Toolset] = []
+    for name in settings.agent_tools:
+        if name == "end_call":
+            # Built-in: lets the model say goodbye, waits for playout, then ends the session and
+            # deletes the room so every participant (web or SIP) is disconnected.
+            tools.append(EndCallTool(delete_room=True))
+        elif name == "current_time":
+            assert settings.agent_timezone is not None  # enforced by AgentSettings
+            tools.append(_current_time_tool(ZoneInfo(settings.agent_timezone)))
+    return tools
