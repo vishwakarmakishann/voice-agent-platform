@@ -1,0 +1,104 @@
+# Architecture
+
+## Components
+
+| Component | Code | What it does | Scales by |
+| :-- | :-- | :-- | :-- |
+| **web** | `frontend/` (Next.js) | Dashboard UI. Holds no secrets and has no database access. A route handler (`src/app/api/[...path]/route.ts`) forwards `/api/*` to the API, so the browser only talks to one origin. | Replicas (stateless) |
+| **api** | `voice_platform.api` (FastAPI) | Sign-in, users, starting calls (LiveKit tokens with explicit agent dispatch), call history and detail, recordings, stats, LiveKit webhooks, health checks. | Replicas (stateless) |
+| **agent** | `voice_platform.agent` | LiveKit worker. One job (child process) per call: runs the STT → LLM → TTS pipeline and records everything about the call. | Worker processes and hosts; LiveKit balances jobs |
+| **analytics** | `voice_platform.analytics` | Post-call LLM analysis with retries, plus housekeeping for calls that were never finalized. | Replicas (Postgres row locking) |
+| **PostgreSQL** | `backend/migrations` | System of record. The schema is owned by Alembic migrations. | Managed service |
+| **Storage** | `voice_platform.storage` | Call recordings. A local directory (a shared volume in Docker); S3-compatible storage is on the roadmap. | Managed service |
+| **LiveKit server** | `scripts/`, `docker-compose.yml` | WebRTC media server. Self-hosted, or LiveKit Cloud by changing configuration only. | LiveKit cluster |
+
+`api`, `agent` and `analytics` are one Python package and one Docker image, started with
+different commands (`voice-platform api|agent|analytics|migrate|create-user|openapi`). They share
+configuration, models, the repository layer and logging, so there is no internal API to keep in
+sync between them.
+
+## Backend layout
+
+```text
+backend/src/voice_platform/
+├── config.py          # the only place environment variables are read (one settings class per process)
+├── logging_setup.py   # text or JSON logs; call_id attached to every log line during a call
+├── enums.py           # call status, end reason, analysis status, roles, outcomes
+├── db/                # SQLAlchemy models, engine/session
+├── calls/repository.py# every query about calls (used by api, agent and analytics)
+├── auth/              # Argon2 password hashing, server-side sessions
+├── storage/           # recording storage interface
+├── providers/         # STT/LLM/TTS registry: provider name -> builder
+├── agent/             # LiveKit worker, CallController, ordered DB writer, tools, prompt
+├── analytics/         # analysis prompt, result schema, queue worker
+├── api/               # FastAPI app, routers, schemas, rate limiting
+└── cli.py             # `voice-platform` command
+```
+
+## Life of a web call
+
+1. **Start.** The console calls `POST /api/calls`. The API creates a `calls` row (`pending`), picks
+   a unique room name, and returns a short-lived LiveKit token. The token's room configuration
+   dispatches the agent **by name** with `{"call_id": ...}` as metadata. Neither the browser nor
+   anyone else chooses the room or identity.
+2. **Join.** The browser joins the room. LiveKit dispatches a job to an agent worker, which starts
+   a `CallController` in a fresh child process.
+3. **Conversation.** The controller builds the pipeline from settings, starts an `AgentSession`
+   with LiveKit's built-in recorder, and listens to session events. Turns (with LiveKit's
+   per-message latency metrics), tool calls and errors are queued to `CallWriter`, which applies
+   them **in order**, each in its own transaction, without ever blocking the audio path.
+   Transcripts reach the browser through LiveKit's built-in `lk.transcription` stream; typed
+   messages go to the agent on `lk.chat`. Only tool calls and errors use a custom topic
+   ([protocol.md](protocol.md)).
+4. **End.** The caller hangs up, or the model calls the built-in `end_call` tool (which says
+   goodbye, waits for the audio to finish, and deletes the room). LiveKit then runs the
+   `on_session_end` hook, which has a 5-minute budget, after the session and recorder have closed.
+   The controller uploads the recording, writes the outcome (status, end reason, duration, usage)
+   and marks the call `pending` for analysis, then drains the writer.
+5. **Analysis.** The analytics worker claims due calls with `SELECT … FOR UPDATE SKIP LOCKED`,
+   sends the transcript to the configured LLM, validates the JSON answer against a strict schema,
+   and stores it. Failures retry with exponential backoff, then end as `failed` with the reason.
+6. **Safety nets.** If a worker dies mid-call, LiveKit's `room_finished` webhook marks the call
+   `abandoned`. A periodic sweep closes calls whose caller never joined or that exceeded the
+   maximum duration, and re-queues analyses stuck in `running`.
+
+SIP calls follow the same path from step 2. A call without API metadata creates its own row, and
+SIP participants are recorded with `channel = sip`.
+
+## Data model
+
+- `users`, `user_sessions`: accounts and server-side sessions. The browser holds a random token
+  in an `HttpOnly`, `SameSite=Lax` cookie; the database stores only its SHA-256 hash.
+- `calls`: one row per call: lifecycle (`status`, `end_reason`, timestamps), the providers and
+  models actually used, counts, usage, recording location, and the analysis queue fields and
+  results. Soft-deleted with `deleted_at`.
+- `call_turns`: one row per message, in order (`position`), with `interrupted` and latency
+  columns.
+- `call_tool_calls`, `call_errors`: what the agent did and what went wrong.
+
+Enumerations are `VARCHAR` with `CHECK` constraints. All timestamps are `timestamptz`.
+
+## Security model
+
+- Every API endpoint except health checks and the signed LiveKit webhook requires a session.
+  Deleting or restoring calls, re-running analysis and managing users require the `admin` role.
+- State-changing requests must carry an `Origin` (or `Referer`) listed in `WEB_ORIGINS` (CSRF
+  protection on top of `SameSite=Lax`).
+- Sign-in and call creation are rate-limited. Unknown emails and wrong passwords get identical
+  responses and timing.
+- LiveKit tokens are minted only by the API, for one room, for one hour by default, and dispatch
+  the agent explicitly. Agents never join rooms that did not ask for them.
+- In production (`APP_ENV=production`) the processes refuse LiveKit dev credentials and send
+  cookies with `Secure`.
+- Clients get generic error messages with a request ID; details stay in the server logs.
+
+## Key decisions
+
+| Decision | Why |
+| :-- | :-- |
+| One repository, two apps | The agent, API and UI share contracts (API schema, room messages) that change together. CI builds each app on its own, and `frontend/` can be split out later without code changes. |
+| One Python package for api, agent and analytics | No duplicated models or queries, and no internal service contract to version. |
+| Postgres as the analytics queue | Retries, backoff and multi-worker safety without adding Redis or Celery. |
+| LiveKit built-ins over custom code | Built-in transcription and chat streams, the recorder, `EndCallTool`, explicit dispatch and per-message metrics: less code, maintained upstream. The SDK is pinned to `>=1.9.7,<1.10` because the recorder's file location is read from the session directory. |
+| Settings validated at startup | A missing key or unknown provider stops the process at boot, not in the middle of a call. |
+| Typed frontend client generated from OpenAPI | The backend is the single source of truth; CI fails if the generated schema is stale. |

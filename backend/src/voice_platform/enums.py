@@ -1,0 +1,64 @@
+"""Domain enums. Stored as VARCHAR with CHECK constraints (see db/models.py)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class UserRole(StrEnum):
+    ADMIN = "admin"
+    VIEWER = "viewer"
+
+
+class CallChannel(StrEnum):
+    WEB = "web"
+    SIP = "sip"
+    OTHER = "other"
+
+
+class CallStatus(StrEnum):
+    PENDING = "pending"  # created by the API, agent has not joined yet
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    ABANDONED = "abandoned"  # never finalized (caller never joined, or the worker died)
+
+
+class EndReason(StrEnum):
+    CALLER_HANGUP = "caller_hangup"
+    AGENT_HANGUP = "agent_hangup"
+    ERROR = "error"
+    SYSTEM_SHUTDOWN = "system_shutdown"
+    ABANDONED = "abandoned"
+
+
+class AnalysisStatus(StrEnum):
+    NOT_REQUESTED = "not_requested"  # call still running
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    SKIPPED = "skipped"  # nothing to analyze (no user speech)
+
+
+class TurnRole(StrEnum):
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class Sentiment(StrEnum):
+    POSITIVE = "positive"
+    NEUTRAL = "neutral"
+    NEGATIVE = "negative"
+
+
+class Satisfaction(StrEnum):
+    SATISFIED = "satisfied"
+    NEUTRAL = "neutral"
+    DISSATISFIED = "dissatisfied"
+
+
+class Resolution(StrEnum):
+    RESOLVED = "resolved"
+    PARTIALLY_RESOLVED = "partially_resolved"
+    UNRESOLVED = "unresolved"
