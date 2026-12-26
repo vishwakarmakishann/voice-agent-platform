@@ -30,6 +30,7 @@ backend/src/voice_platform/
 ├── storage/           # recording storage interface
 ├── providers/         # STT/LLM/TTS registry: provider name -> builder
 ├── agent_definitions/ # what an agent is (AgentDefinition) and its versions (draft/published)
+├── tools/             # organization tools: HTTP tool spec, request engine, encrypted credentials
 ├── organizations/     # organizations, memberships and their rules
 ├── agent/             # LiveKit worker, CallController, ordered DB writer, tools, prompt
 ├── analytics/         # analysis prompt, result schema, queue worker
@@ -96,6 +97,10 @@ SIP participants are recorded with `channel = sip`.
   draft and immutable, numbered published versions; `agents.published_version_id` is what calls
   use. Versions store an `AgentDefinition` (JSONB, validated before it is stored). Calls record
   `agent_id` and `agent_version_id`.
+- `tools`: an organization's HTTP tools (name, spec as JSONB, `revision`, encrypted credentials).
+  Archived tools keep their row; names are unique among active tools. Publishing an agent version
+  freezes the specs of the tools it uses into `agent_versions.tool_snapshots`; drafts use the
+  tools as they are now. `call_tool_calls` records each call's `duration_ms` and `http_status`.
 
 Enumerations are `VARCHAR` with `CHECK` constraints. All timestamps are `timestamptz`.
 
@@ -120,6 +125,12 @@ Enumerations are `VARCHAR` with `CHECK` constraints. All timestamps are `timesta
   the agent explicitly. Agents never join rooms that did not ask for them.
 - In production (`APP_ENV=production`) the processes refuse LiveKit dev credentials and send
   cookies with `Secure`.
+- **Tool credentials** are encrypted with `SECRET_ENCRYPTION_KEY` (Fernet; several keys allow
+  rotation), write-only in the API, and never part of a spec, snapshot, log line or call record.
+  Only owners and admins create, change or test tools.
+- **Tool requests** go only to public addresses: every address a host resolves to must be global,
+  redirects are not followed, responses are size-capped, and each request has a timeout
+  (`TOOLS_ALLOW_PRIVATE_NETWORKS` lifts the address check for development only).
 - Clients get generic error messages with a request ID; details stay in the server logs.
 
 ## Key decisions
@@ -134,5 +145,6 @@ Enumerations are `VARCHAR` with `CHECK` constraints. All timestamps are `timesta
 | Model lists are live | The agent editor's model, voice and language dropdowns come from the providers' own model APIs (Deepgram `/v1/models`, Groq `/models`, Gemini `models.list`), filtered by reported capability (live streaming, text in and out, content generation, thinking support), never by name, and cached by the API (`MODEL_CATALOG_TTL_SECONDS`). Unlisted models can still be typed. |
 | No hidden cloud dependencies | LiveKit Agents' defaults depend on the run mode (`dev` uses LiveKit Cloud's turn detector and adaptive interruptions). With `LIVEKIT_CLOUD_INFERENCE=false` (self-hosted), unset turn handling explicitly means the local turn-detector model and voice-activity interruptions, and cloud-only choices are refused when an agent is saved. The setting is recorded in each call's configuration snapshot. |
 | Agents are versioned | Editing never changes what live calls use: a draft is tested from the console, then published as a numbered, immutable version. Every call records its agent version and a snapshot of the exact configuration. |
+| Tools freeze at publish | A published agent version keeps the tool definitions it was published with, so editing a tool never changes live calls by surprise and every call is reproducible. Credentials are the exception: they stay live, so rotating one needs no republish. The agent page flags tools that changed since publishing. |
 | Settings validated at startup | A missing key or unknown provider stops the process at boot, not in the middle of a call. |
 | Typed frontend client generated from OpenAPI | The backend is the single source of truth; CI fails if the generated schema is stale. |

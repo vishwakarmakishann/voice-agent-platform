@@ -21,6 +21,12 @@ export type StartCallRequest = Schemas["StartCallRequest"];
 export type CallSummary = Schemas["CallSummary"];
 export type CallDetail = Schemas["CallDetail"];
 export type Stats = Schemas["StatsOut"];
+export type Tool = Schemas["ToolOut"];
+export type HttpToolSpec = Schemas["HttpToolSpec"];
+export type ToolParameter = Schemas["ToolParameter"];
+export type ToolSecret = Schemas["ToolSecret"];
+export type BuiltinTool = Schemas["BuiltinToolOut"];
+export type ToolTestResult = Schemas["ToolTestOut"];
 
 export class ApiError extends Error {
   constructor(

@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from voice_platform.agent_definitions.definition import AgentDefinition
+from voice_platform.agent_definitions.definition import AgentDefinition, ToolName
 from voice_platform.auth.passwords import MIN_PASSWORD_LENGTH
 from voice_platform.calls.config_snapshot import CallConfig
 from voice_platform.config import LlmProvider, SttProvider, TtsProvider
@@ -25,6 +25,7 @@ from voice_platform.enums import (
     Sentiment,
     TurnRole,
 )
+from voice_platform.tools.spec import TOOL_NAME_PATTERN, HttpToolSpec, ToolSecret
 
 
 class _Out(BaseModel):
@@ -194,6 +195,9 @@ class ToolCallOut(_Out):
     arguments: Any
     output: str | None
     is_error: bool
+    # HTTP tools only: how long the request took and the status it returned.
+    duration_ms: float | None
+    http_status: int | None
     created_at: datetime
 
 
@@ -304,6 +308,9 @@ class AgentSummary(BaseModel):
 class AgentDetail(AgentSummary):
     draft: AgentDraftOut | None
     published: AgentVersionOut | None
+    # Tools of the published version that changed (or were archived) since it was published:
+    # publish again to use their current definitions.
+    outdated_tools: list[uuid.UUID]
 
 
 class AgentCreate(BaseModel):
@@ -351,3 +358,54 @@ class ModelListOut(BaseModel):
     models: list[ModelOut]
     # Names of language codes (speech recognition), e.g. {"hi": "Hindi"}.
     language_names: dict[str, str]
+
+
+# -- tools --------------------------------------------------------------------------
+
+
+class BuiltinToolOut(BaseModel):
+    key: ToolName  # what an agent definition lists in `tools`
+    function_name: str
+    title: str
+    description: str
+
+
+class ToolOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    spec: HttpToolSpec
+    revision: int
+    archived: bool
+    # Whether credentials are stored; their values are never returned.
+    has_secret: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolCreate(BaseModel):
+    name: str = Field(pattern=TOOL_NAME_PATTERN)
+    spec: HttpToolSpec
+    # Required when the spec's authentication needs credentials; write-only.
+    secret: ToolSecret | None = None
+
+
+class ToolUpdate(BaseModel):
+    """Change the name or spec (a new revision), archive, or replace the credentials."""
+
+    name: str | None = Field(default=None, pattern=TOOL_NAME_PATTERN)
+    spec: HttpToolSpec | None = None
+    secret: ToolSecret | None = None
+    archived: bool | None = None
+
+
+class ToolTestRequest(BaseModel):
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolTestOut(BaseModel):
+    """What happened, and exactly what the model would receive."""
+
+    ok: bool
+    output: str
+    http_status: int | None
+    duration_ms: float

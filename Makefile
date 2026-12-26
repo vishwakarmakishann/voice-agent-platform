@@ -4,7 +4,7 @@ UV := uv run --project backend
 COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: help setup env migrate dev livekit api agent analytics web user org seed-agent test test-unit lint format typecheck openapi docker-up docker-dev docker-down docker-user docker-org docker-seed-agent
+.PHONY: help setup env migrate dev livekit api agent analytics web user org seed-agent secret-key test test-unit lint format typecheck openapi docker-up docker-dev docker-down docker-user docker-org docker-seed-agent
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -58,6 +58,9 @@ lint: ## Lint and type-check everything
 
 format: ## Auto-format the backend
 	cd backend && uv run ruff format . && uv run ruff check --fix .
+
+secret-key: ## Print a new key for SECRET_ENCRYPTION_KEY
+	$(UV) voice-platform secret-key
 
 openapi: ## Regenerate the API schema and the frontend's typed client
 	$(UV) voice-platform openapi -o frontend/src/lib/api/openapi.json

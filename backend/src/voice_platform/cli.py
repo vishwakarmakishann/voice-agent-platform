@@ -221,6 +221,7 @@ def _cmd_create_agent(args: argparse.Namespace) -> None:
                     expected_revision=draft.revision,
                     notes="Created from the environment (create-agent)",
                     user_id=owner,
+                    tool_snapshots=[],
                 )
         finally:
             await db.dispose()
@@ -237,6 +238,12 @@ def _cmd_openapi(args: argparse.Namespace) -> None:
         Path(args.output).write_text(schema, encoding="utf-8")
     else:
         sys.stdout.write(schema)
+
+
+def _cmd_secret_key(_: argparse.Namespace) -> None:
+    from voice_platform.tools.secrets import generate_key
+
+    print(generate_key())
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -283,6 +290,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--org", required=True, help="Short name of the organization")
     p.add_argument("--name", required=True, help="Agent name, e.g. 'Support agent'")
     p.set_defaults(func=_cmd_create_agent)
+
+    p = sub.add_parser("secret-key", help="Print a new key for SECRET_ENCRYPTION_KEY")
+    p.set_defaults(func=_cmd_secret_key)
 
     p = sub.add_parser("openapi", help="Print the OpenAPI schema (used to generate frontend types)")
     p.add_argument("--output", "-o")

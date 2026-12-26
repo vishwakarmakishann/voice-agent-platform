@@ -199,7 +199,13 @@ function Editor({ agent, providers, onChange }: { agent: AgentDetail; providers:
             </form>
           )}
           {working ? (
-            <DefinitionForm value={working} providers={providers} readOnly={!canManage || !editing} onChange={setWorking} />
+            <DefinitionForm
+              value={working}
+              providers={providers}
+              readOnly={!canManage || !editing}
+              outdatedTools={agent.outdated_tools}
+              onChange={setWorking}
+            />
           ) : (
             <EmptyState title="This agent has no settings" />
           )}

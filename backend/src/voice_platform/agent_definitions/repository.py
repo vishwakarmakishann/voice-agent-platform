@@ -9,6 +9,7 @@ created or published, so version numbers and the one-draft rule hold under concu
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.exc import IntegrityError
@@ -165,8 +166,15 @@ class AgentRepository:
         await self.db.flush()
 
     async def publish(
-        self, agent: Agent, *, expected_revision: int, notes: str | None, user_id: uuid.UUID
+        self,
+        agent: Agent,
+        *,
+        expected_revision: int,
+        notes: str | None,
+        user_id: uuid.UUID,
+        tool_snapshots: list[dict[str, Any]],
     ) -> AgentVersion:
+        """Freeze the draft, with `tool_snapshots` (its HTTP tools as they are now)."""
         await self._lock(agent)
         draft = await self.draft(agent)
         if draft is None or draft.revision != expected_revision:
@@ -179,6 +187,7 @@ class AgentRepository:
         draft.notes = notes
         draft.published_at = utcnow()
         draft.published_by_user_id = user_id
+        draft.tool_snapshots = tool_snapshots
         agent.published_version_id = draft.id
         await self.db.flush()
         return draft

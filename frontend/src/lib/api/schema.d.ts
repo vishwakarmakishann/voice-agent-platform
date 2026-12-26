@@ -459,6 +459,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Tools */
+        get: operations["list_tools_api_tools_get"];
+        put?: never;
+        /** Create Tool */
+        post: operations["create_tool_api_tools_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/builtins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Builtin Tools */
+        get: operations["list_builtin_tools_api_tools_builtins_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/{tool_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tool */
+        get: operations["get_tool_api_tools__tool_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Tool
+         * @description Agents already published keep the version of the tool they froze until republished;
+         *     new credentials take effect everywhere at once.
+         */
+        patch: operations["update_tool_api_tools__tool_id__patch"];
+        trace?: never;
+    };
+    "/api/tools/{tool_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Tool
+         * @description Run the tool once with `arguments`, exactly as a call would (real request).
+         */
+        post: operations["test_tool_api_tools__tool_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users": {
         parameters: {
             query?: never;
@@ -555,6 +632,8 @@ export interface components {
         AgentDefinition: {
             /** Greeting */
             greeting?: string | null;
+            /** Http Tools */
+            http_tools?: string[];
             /** Llm */
             llm: components["schemas"]["LlmSpec"][];
             /** Llm Attempt Timeout Seconds */
@@ -591,6 +670,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Outdated Tools */
+            outdated_tools: string[];
             published: components["schemas"]["AgentVersionOut"] | null;
             /** Published At */
             published_at: string | null;
@@ -682,6 +763,31 @@ export interface components {
          * @enum {string}
          */
         AnalysisStatus: "not_requested" | "pending" | "running" | "completed" | "failed" | "skipped";
+        /** Authentication */
+        Authentication: {
+            /** Header Name */
+            header_name?: string | null;
+            /**
+             * Type
+             * @default none
+             * @enum {string}
+             */
+            type: "none" | "bearer" | "api_key_header" | "basic";
+        };
+        /** BuiltinToolOut */
+        BuiltinToolOut: {
+            /** Description */
+            description: string;
+            /** Function Name */
+            function_name: string;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "end_call" | "current_time";
+            /** Title */
+            title: string;
+        };
         /**
          * CallChannel
          * @enum {string}
@@ -697,6 +803,11 @@ export interface components {
             format_version: 1;
             /** Greeting */
             greeting: string | null;
+            /**
+             * Http Tools
+             * @default []
+             */
+            http_tools: components["schemas"]["HttpToolConfig"][];
             /** Livekit Cloud Inference */
             livekit_cloud_inference?: boolean | null;
             /** Llm */
@@ -913,10 +1024,77 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** Header */
+        Header: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
+        };
         /** HealthOut */
         HealthOut: {
             /** Status */
             status: string;
+        };
+        /**
+         * HttpToolConfig
+         * @description An HTTP tool as the call used it (secrets are never part of it).
+         */
+        HttpToolConfig: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+            spec: components["schemas"]["HttpToolSpec"];
+        };
+        /** HttpToolSpec */
+        HttpToolSpec: {
+            /**
+             * @default {
+             *       "type": "none"
+             *     }
+             */
+            auth: components["schemas"]["Authentication"];
+            /**
+             * Body
+             * @default none
+             * @enum {string}
+             */
+            body: "none" | "json";
+            /** Description */
+            description: string;
+            /** Filler Message */
+            filler_message?: string | null;
+            /** Headers */
+            headers?: components["schemas"]["Header"][];
+            /**
+             * Method
+             * @default GET
+             * @enum {string}
+             */
+            method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+            /** Parameters */
+            parameters?: components["schemas"]["ToolParameter"][];
+            /** Query */
+            query?: components["schemas"]["NameValue"][];
+            /**
+             * @default {
+             *       "max_chars": 2000
+             *     }
+             */
+            response: components["schemas"]["ResponseHandling"];
+            /**
+             * Timeout Seconds
+             * @default 10
+             */
+            timeout_seconds: number;
+            /** Url */
+            url: string;
         };
         /** LatencyStat */
         LatencyStat: {
@@ -1067,6 +1245,13 @@ export interface components {
             /** Thinking */
             thinking: boolean | null;
         };
+        /** NameValue */
+        NameValue: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
+        };
         /** OrganizationCreate */
         OrganizationCreate: {
             /** Name */
@@ -1148,6 +1333,16 @@ export interface components {
          * @enum {string}
          */
         Resolution: "resolved" | "partially_resolved" | "unresolved";
+        /** ResponseHandling */
+        ResponseHandling: {
+            /**
+             * Max Chars
+             * @default 2000
+             */
+            max_chars: number;
+            /** Path */
+            path?: string | null;
+        };
         /**
          * RestoreRequest
          * @description Make a published version the draft. `revision`: the current draft's, if there is one.
@@ -1279,6 +1474,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Http Status */
+            http_status: number | null;
             /** Id */
             id: number;
             /** Is Error */
@@ -1287,6 +1486,107 @@ export interface components {
             name: string;
             /** Output */
             output: string | null;
+        };
+        /** ToolCreate */
+        ToolCreate: {
+            /** Name */
+            name: string;
+            secret?: components["schemas"]["ToolSecret"] | null;
+            spec: components["schemas"]["HttpToolSpec"];
+        };
+        /** ToolOut */
+        ToolOut: {
+            /** Archived */
+            archived: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Has Secret */
+            has_secret: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+            spec: components["schemas"]["HttpToolSpec"];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ToolParameter */
+        ToolParameter: {
+            /** Description */
+            description: string;
+            /** Enum */
+            enum?: string[] | null;
+            /** Name */
+            name: string;
+            /**
+             * Required
+             * @default true
+             */
+            required: boolean;
+            /**
+             * Type
+             * @default string
+             * @enum {string}
+             */
+            type: "string" | "number" | "integer" | "boolean";
+        };
+        /**
+         * ToolSecret
+         * @description Secret values, matching the spec's authentication type. Never part of a spec.
+         */
+        ToolSecret: {
+            /** Api Key */
+            api_key?: string | null;
+            /** Password */
+            password?: string | null;
+            /** Token */
+            token?: string | null;
+            /** Username */
+            username?: string | null;
+        };
+        /**
+         * ToolTestOut
+         * @description What happened, and exactly what the model would receive.
+         */
+        ToolTestOut: {
+            /** Duration Ms */
+            duration_ms: number;
+            /** Http Status */
+            http_status: number | null;
+            /** Ok */
+            ok: boolean;
+            /** Output */
+            output: string;
+        };
+        /** ToolTestRequest */
+        ToolTestRequest: {
+            /** Arguments */
+            arguments?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * ToolUpdate
+         * @description Change the name or spec (a new revision), archive, or replace the credentials.
+         */
+        ToolUpdate: {
+            /** Archived */
+            archived?: boolean | null;
+            /** Name */
+            name?: string | null;
+            secret?: components["schemas"]["ToolSecret"] | null;
+            spec?: components["schemas"]["HttpToolSpec"] | null;
         };
         /** TtsConfig */
         TtsConfig: {
@@ -2412,6 +2712,191 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_tools_api_tools_get: {
+        parameters: {
+            query?: {
+                include_archived?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_tool_api_tools_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_builtin_tools_api_tools_builtins_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuiltinToolOut"][];
+                };
+            };
+        };
+    };
+    get_tool_api_tools__tool_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_tool_api_tools__tool_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_tool_api_tools__tool_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolTestOut"];
                 };
             };
             /** @description Validation Error */

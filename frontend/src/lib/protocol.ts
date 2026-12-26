@@ -37,6 +37,10 @@ export type ToolCallEvent = {
   arguments: unknown;
   output: string | null;
   is_error: boolean;
+  /** HTTP tools only: how long the request took; null for built-in tools. */
+  duration_ms?: number | null;
+  /** HTTP tools only: the response status, if a response arrived. */
+  http_status?: number | null;
 };
 
 export type ErrorEvent = {

@@ -6,6 +6,7 @@ only names providers and models, and is checked against the providers whose key 
 
 from __future__ import annotations
 
+import uuid
 from typing import Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -55,6 +56,8 @@ class AgentDefinition(_Strict):
     tts: TextToSpeech
     turn_handling: TurnHandling = TurnHandling()
     tools: list[ToolName] = Field(default_factory=list)
+    # The organization's HTTP tools the agent may use (see tools/). Publishing freezes them.
+    http_tools: list[uuid.UUID] = Field(default_factory=list, max_length=20)
     timezone: str | None = Field(default=None, max_length=64)
     recording_enabled: bool = True
 
@@ -71,7 +74,9 @@ class AgentDefinition(_Strict):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
-        if len(set(self.tools)) != len(self.tools):
+        if len(set(self.tools)) != len(self.tools) or len(set(self.http_tools)) != len(
+            self.http_tools
+        ):
             raise ValueError("Each tool can be enabled only once")
         if self.timezone is not None:
             try:

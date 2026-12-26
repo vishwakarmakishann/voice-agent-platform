@@ -1,0 +1,247 @@
+"""HTTP tools: spec validation, secret encryption, and running requests (no network)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+from livekit.agents import llm
+from pydantic import SecretStr, ValidationError
+
+from tests.factories import agent_settings
+from voice_platform.agent.http_tools import build_http_tools
+from voice_platform.tools.http import ToolOutcome, execute
+from voice_platform.tools.repository import CallTool, ToolSnapshot
+from voice_platform.tools.secrets import SecretBox, SecretsUnavailable
+from voice_platform.tools.spec import HttpToolSpec, ToolSecret
+
+ORDER_TOOL: dict[str, Any] = {
+    "description": "Look up an order",
+    "parameters": [
+        {"name": "order_id", "description": "The order number"},
+        {"name": "verbose", "type": "boolean", "description": "More detail", "required": False},
+        {"name": "status", "description": "Filter", "required": False, "enum": ["open", "done"]},
+    ],
+    "url": "https://8.8.8.8/orders/{order_id}",
+    "query": [{"name": "detail", "value": "{verbose}"}, {"name": "source", "value": "voice"}],
+}
+
+
+def spec(**overrides: Any) -> HttpToolSpec:
+    return HttpToolSpec.model_validate({**ORDER_TOOL, **overrides})
+
+
+# -- spec -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"url": "https://8.8.8.8/orders/{missing}"}, "Unknown placeholders"),
+        ({"url": "https://{order_id}.example.com/x"}, "only allowed in the URL path"),
+        ({"url": "https://8.8.8.8/orders?id=1"}, "query section"),
+        ({"url": "ftp://8.8.8.8/x"}, "http:// or https://"),
+        ({"body": "json"}, "GET request cannot have a JSON body"),
+        ({"headers": [{"name": "Authorization", "value": "x"}]}, "authentication section"),
+        ({"headers": [{"name": "X-A", "value": "a\r\nb"}]}, "line breaks"),
+        ({"auth": {"type": "api_key_header"}}, "valid header name"),
+        (
+            {"parameters": [{"name": "n", "type": "integer", "description": "d", "enum": ["1"]}]},
+            "only supported for text",
+        ),
+    ],
+)
+def test_spec_rejects_what_cannot_work(overrides: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        spec(**overrides)
+
+
+def test_parameters_schema_is_what_the_model_sees() -> None:
+    assert spec().parameters_schema() == {
+        "type": "object",
+        "properties": {
+            "order_id": {"type": "string", "description": "The order number"},
+            "verbose": {"type": "boolean", "description": "More detail"},
+            "status": {"type": "string", "description": "Filter", "enum": ["open", "done"]},
+        },
+        "required": ["order_id"],
+        "additionalProperties": False,
+    }
+
+
+def test_secret_must_match_the_authentication() -> None:
+    ToolSecret(token="t").check_for("bearer")
+    ToolSecret(username="u", password="p").check_for("basic")
+    with pytest.raises(ValueError, match="needs password, username"):
+        ToolSecret(username="u").check_for("basic")
+    with pytest.raises(ValueError, match="needs nothing"):
+        ToolSecret(token="t").check_for("none")
+
+
+# -- secrets ------------------------------------------------------------------------
+
+
+def test_secrets_round_trip_and_survive_key_rotation() -> None:
+    old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    stored = SecretBox(SecretStr(old)).encrypt(ToolSecret(token="abc"))
+    assert "abc" not in stored
+    rotated = SecretBox(SecretStr(f"{new},{old}"))  # new key first, old one still decrypts
+    assert rotated.decrypt(stored) == ToolSecret(token="abc")
+    with pytest.raises(SecretsUnavailable, match="cannot be decrypted"):
+        SecretBox(SecretStr(new)).decrypt(stored)
+    with pytest.raises(SecretsUnavailable, match="not set"):
+        SecretBox(None).encrypt(ToolSecret(token="abc"))
+    with pytest.raises(ValueError, match="Fernet keys"):
+        SecretBox(SecretStr("not-a-key"))
+
+
+# -- running requests ---------------------------------------------------------------
+
+
+async def run(
+    tool: HttpToolSpec,
+    arguments: dict[str, Any],
+    handler: Any,
+    *,
+    secret: ToolSecret | None = None,
+    allow_private: bool = False,
+    max_bytes: int = 1_000_000,
+) -> tuple[ToolOutcome, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        response: httpx.Response = handler(request)
+        return response
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(record)) as client:
+        outcome = await execute(
+            tool,
+            secret,
+            arguments,
+            client=client,
+            allow_private_networks=allow_private,
+            max_response_bytes=max_bytes,
+        )
+    return outcome, seen
+
+
+async def test_arguments_fill_the_path_query_and_json_body() -> None:
+    ok = lambda request: httpx.Response(200, json={"state": "shipped"})  # noqa: E731
+    outcome, seen = await run(spec(), {"order_id": "A/1 2", "verbose": True}, ok)
+    assert outcome.ok and outcome.http_status == 200 and outcome.output == '{"state":"shipped"}'
+    assert seen[0].url.raw_path == b"/orders/A%2F1%202?detail=true&source=voice"
+
+    post = spec(method="POST", body="json", query=[])
+    _, seen = await run(post, {"order_id": "7", "status": "open"}, ok)
+    assert seen[0].url.path == "/orders/7"
+    assert json.loads(seen[0].content) == {"status": "open"}  # order_id went into the path
+
+    without_optional, seen = await run(spec(), {"order_id": "7"}, ok)
+    assert without_optional.ok and str(seen[0].url.query, "ascii") == "source=voice"
+
+
+@pytest.mark.parametrize(
+    ("auth", "secret", "header", "value"),
+    [
+        ({"type": "bearer"}, ToolSecret(token="t0k"), "authorization", "Bearer t0k"),
+        (
+            {"type": "api_key_header", "header_name": "X-API-Key"},
+            ToolSecret(api_key="k3y"),
+            "x-api-key",
+            "k3y",
+        ),
+        ({"type": "basic"}, ToolSecret(username="u", password="p"), "authorization", "Basic dTpw"),
+    ],
+)
+async def test_credentials_are_sent_as_configured(
+    auth: dict[str, Any], secret: ToolSecret, header: str, value: str
+) -> None:
+    _, seen = await run(
+        spec(auth=auth), {"order_id": "1"}, lambda r: httpx.Response(204), secret=secret
+    )
+    assert seen[0].headers[header] == value
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({}, "Missing required argument: order_id"),
+        ({"order_id": 5}, "order_id must be a string"),
+        ({"order_id": "1", "verbose": 1}, "verbose must be a boolean"),
+        ({"order_id": "1", "status": "lost"}, "status must be one of: open, done"),
+        ({"order_id": "1", "extra": "x"}, "Unknown arguments: extra"),
+    ],
+)
+async def test_invalid_arguments_go_back_to_the_model(
+    arguments: dict[str, Any], message: str
+) -> None:
+    outcome, seen = await run(spec(), arguments, lambda r: httpx.Response(200))
+    assert not outcome.ok and outcome.output == message and seen == []
+
+
+async def test_response_handling() -> None:
+    body = {"data": {"items": [{"name": "Lamp"}]}, "noise": "x" * 5000}
+    ok = lambda request: httpx.Response(200, json=body)  # noqa: E731
+    picked, _ = await run(spec(response={"path": "data.items.0.name"}), {"order_id": "1"}, ok)
+    assert picked.output == "Lamp"
+    missing, _ = await run(spec(response={"path": "data.nope"}), {"order_id": "1"}, ok)
+    assert missing.output == "The response has no field data.nope"
+    clipped, _ = await run(spec(response={"max_chars": 100}), {"order_id": "1"}, ok)
+    assert clipped.output.endswith("…(truncated)") and len(clipped.output) < 120
+    capped, _ = await run(spec(), {"order_id": "1"}, ok, max_bytes=1_000)
+    assert len(capped.output) <= 2_000  # never more than the size cap was read
+
+
+async def test_failures_are_explained_to_the_model() -> None:
+    error, _ = await run(spec(), {"order_id": "1"}, lambda r: httpx.Response(404, text="nope"))
+    assert not error.ok and error.output == "The request failed with HTTP 404: nope"
+    moved, _ = await run(
+        spec(), {"order_id": "1"}, lambda r: httpx.Response(302, headers={"location": "/x"})
+    )
+    assert not moved.ok and "redirected" in moved.output
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    timed_out, _ = await run(spec(timeout_seconds=2), {"order_id": "1"}, slow)
+    assert timed_out.output == "The request timed out after 2 seconds"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "10.0.0.5", "169.254.169.254", "[::1]"])
+async def test_private_addresses_are_refused_unless_allowed(host: str) -> None:
+    tool = spec(url=f"http://{host}/orders/{{order_id}}")
+    refused, seen = await run(tool, {"order_id": "1"}, lambda r: httpx.Response(200))
+    assert not refused.ok and "private or internal" in refused.output and seen == []
+    allowed, seen = await run(
+        tool, {"order_id": "1"}, lambda r: httpx.Response(200), allow_private=True
+    )
+    assert allowed.ok and len(seen) == 1
+
+
+# -- worker -------------------------------------------------------------------------
+
+
+async def test_worker_offers_each_tool_with_its_schema() -> None:
+    box = SecretBox(SecretStr(Fernet.generate_key().decode()))
+    tool = CallTool(
+        ToolSnapshot(uuid.uuid4(), "lookup_order", 3, spec()),
+        box.encrypt(ToolSecret(token="t")),
+    )
+    unreadable = CallTool(ToolSnapshot(uuid.uuid4(), "broken", 1, spec()), "not-a-ciphertext")
+    async with httpx.AsyncClient() as client:
+        built = build_http_tools(
+            [tool, unreadable], secrets=box, client=client, settings=agent_settings(), runs={}
+        )
+    assert all(isinstance(t, llm.RawFunctionTool) for t in built)
+    infos = [t.info for t in built if isinstance(t, llm.RawFunctionTool)]
+    assert [i.name for i in infos] == ["lookup_order", "broken"]
+    assert infos[0].raw_schema == {
+        "name": "lookup_order",
+        "description": "Look up an order",
+        "parameters": spec().parameters_schema(),
+    }

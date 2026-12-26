@@ -79,7 +79,8 @@ async def clean_db(db: Database) -> Database:
         await session.execute(
             text(
                 "TRUNCATE call_errors, call_tool_calls, call_turns, calls, call_config_snapshots,"
-                " agent_versions, agents, user_sessions, organization_members, users, organizations"
+                " agent_versions, agents, tools, user_sessions, organization_members, users,"
+                " organizations"
             )
         )
     return db
@@ -162,7 +163,11 @@ async def agents(
             draft = await repo.draft(agent)
             assert draft is not None
             version = await repo.publish(
-                agent, expected_revision=draft.revision, notes=None, user_id=owner.id
+                agent,
+                expected_revision=draft.revision,
+                notes=None,
+                user_id=owner.id,
+                tool_snapshots=[],
             )
             created[slug] = AgentRef(agent.id, version.id)
     return created

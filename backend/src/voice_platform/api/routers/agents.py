@@ -36,6 +36,7 @@ from voice_platform.config import ApiSettings
 from voice_platform.db.models import Agent, AgentVersion, User
 from voice_platform.providers import LLM_BUILDERS, STT_BUILDERS, TTS_BUILDERS
 from voice_platform.providers.catalog import CatalogError, ModelKind
+from voice_platform.tools.repository import ToolRepository, ToolSnapshot
 
 router = APIRouter(tags=["agents"])
 
@@ -66,6 +67,26 @@ def _check_deployment(definition: AgentDefinition, settings: ApiSettings) -> Non
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Adaptive interruptions need LiveKit Cloud inference, which is not enabled here",
         )
+
+
+async def _resolve_tools(repo: AgentRepository, definition: AgentDefinition) -> list[ToolSnapshot]:
+    """The definition's HTTP tools as they are now; 422 if any is gone or archived."""
+    tools = await ToolRepository(repo.db, repo.organization_id).active(definition.http_tools)
+    if any(tool_id not in tools for tool_id in definition.http_tools):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Some selected tools no longer exist or are archived: remove them from the agent",
+        )
+    return [ToolSnapshot.of(tools[tool_id]) for tool_id in definition.http_tools]
+
+
+async def _outdated_tools(repo: AgentRepository, published: AgentVersion | None) -> list[uuid.UUID]:
+    """Tools the published version froze that have changed (or were archived) since."""
+    if published is None or not published.tool_snapshots:
+        return []
+    frozen = [ToolSnapshot.from_json(item) for item in published.tool_snapshots]
+    current = await ToolRepository(repo.db, repo.organization_id).active([t.id for t in frozen])
+    return [t.id for t in frozen if t.id not in current or current[t.id].revision != t.revision]
 
 
 async def _agent(repo: AgentRepository, agent_id: uuid.UUID) -> Agent:
@@ -131,6 +152,7 @@ async def _detail(repo: AgentRepository, agent: Agent) -> AgentDetail:
         **(await _summary(repo, agent)).model_dump(),
         draft=_draft_out(draft) if draft else None,
         published=await _version_out(repo, published) if published else None,
+        outdated_tools=await _outdated_tools(repo, published),
     )
 
 
@@ -201,6 +223,7 @@ async def create_agent(
     """Create an agent with `definition` as its draft; publish it to take calls."""
     _check_deployment(body.definition, settings)
     repo = AgentRepository(session, ctx.organization.id)
+    await _resolve_tools(repo, body.definition)
     with _rules():
         agent = await repo.create(body.name, body.definition, ctx.user.id)
     return await _detail(repo, agent)
@@ -238,6 +261,7 @@ async def save_draft(
     _check_deployment(body.definition, settings)
     repo = AgentRepository(session, ctx.organization.id)
     agent = await _agent(repo, agent_id)
+    await _resolve_tools(repo, body.definition)
     with _rules():
         draft = await repo.save_draft(
             agent, body.definition, expected_revision=body.revision, user_id=ctx.user.id
@@ -270,11 +294,20 @@ async def publish_draft(
     repo = AgentRepository(session, ctx.organization.id)
     agent = await _agent(repo, agent_id)
     draft = await repo.draft(agent)
-    if draft is not None:  # keys may have been removed since the draft was saved
-        _check_deployment(AgentDefinition.model_validate(draft.definition), settings)
+    snapshots: list[ToolSnapshot] = []
+    if draft is not None:  # keys may have been removed, tools changed, since the draft was saved
+        definition = AgentDefinition.model_validate(draft.definition)
+        _check_deployment(definition, settings)
+        snapshots = await _resolve_tools(repo, definition)
     notes = body.notes.strip() if body.notes and body.notes.strip() else None
     with _rules():
-        await repo.publish(agent, expected_revision=body.revision, notes=notes, user_id=ctx.user.id)
+        await repo.publish(
+            agent,
+            expected_revision=body.revision,
+            notes=notes,
+            user_id=ctx.user.id,
+            tool_snapshots=[snapshot.to_json() for snapshot in snapshots],
+        )
     return await _detail(repo, agent)
 
 
@@ -318,6 +351,7 @@ async def restore_version(
     version = await _published_version(repo, agent, number)
     definition = AgentDefinition.model_validate(version.definition)
     _check_deployment(definition, settings)
+    await _resolve_tools(repo, definition)
     with _rules():
         draft = await repo.save_draft(
             agent, definition, expected_revision=body.revision, user_id=ctx.user.id

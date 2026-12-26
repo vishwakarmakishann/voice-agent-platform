@@ -1,0 +1,258 @@
+"use client";
+
+import { ArrowLeft } from "lucide-react";
+import Link from "next/link";
+import { type FormEvent, useEffect, useState } from "react";
+
+import { useAuth } from "@/components/auth-provider";
+import { Badge, Button, Card, CardHeader, ErrorNotice, inputClass, Spinner } from "@/components/ui";
+import { api, type Tool, type ToolParameter, type ToolTestResult, unwrap } from "@/lib/api/client";
+import { formatDateTime } from "@/lib/format";
+import { useAsync } from "@/lib/use-async";
+
+import { SECRET_FIELDS, secretToSend, type ToolDraft } from "./tool-draft";
+import { ToolForm } from "./tool-form";
+
+function asError(err: unknown, fallback: string): Error {
+  return err instanceof Error ? err : new Error(fallback);
+}
+
+export function ToolEditor({ toolId }: { toolId: string }) {
+  const tool = useAsync(
+    async () => unwrap(await api.GET("/api/tools/{tool_id}", { params: { path: { tool_id: toolId } } })),
+    `tool:${toolId}`,
+  );
+  if (tool.error && !tool.data) return <ErrorNotice error={tool.error} onRetry={tool.reload} />;
+  if (!tool.data) return <Spinner />;
+  // Keyed by the stored state: a reload after saving starts the form from it.
+  return <Editor key={tool.data.updated_at} tool={tool.data} onChange={tool.reload} />;
+}
+
+function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
+  const { canManage } = useAuth();
+  const stored: ToolDraft = { name: tool.name, spec: tool.spec, secret: {} };
+  const [draft, setDraft] = useState<ToolDraft>(stored);
+  const [error, setError] = useState<Error>();
+  const [busy, setBusy] = useState(false);
+  const typedSecret = Object.values(draft.secret).some(Boolean);
+  const dirty = typedSecret || JSON.stringify({ ...draft, secret: {} }) !== JSON.stringify(stored);
+  const authChanged = draft.spec.auth.type !== tool.spec.auth.type;
+  const readOnly = !canManage || tool.archived;
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  async function run(action: () => Promise<unknown>, fallback: string) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await action();
+      onChange();
+    } catch (err) {
+      setError(asError(err, fallback));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function save(event: FormEvent) {
+    event.preventDefault();
+    void run(
+      async () =>
+        unwrap(
+          await api.PATCH("/api/tools/{tool_id}", {
+            params: { path: { tool_id: tool.id } },
+            body: { name: draft.name, spec: draft.spec, secret: secretToSend(draft) },
+          }),
+        ),
+      "Could not save the tool",
+    );
+  }
+
+  function setArchived(archived: boolean) {
+    void run(
+      async () =>
+        unwrap(
+          await api.PATCH("/api/tools/{tool_id}", { params: { path: { tool_id: tool.id } }, body: { archived } }),
+        ),
+      archived ? "Could not archive the tool" : "Could not restore the tool",
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-4">
+      <form onSubmit={save} className="space-y-4">
+      <Link href="/tools" className="inline-flex items-center gap-1 text-sm text-ink-3 hover:text-ink">
+        <ArrowLeft className="size-4" aria-hidden /> Tools
+      </Link>
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-mono text-[26px] leading-tight font-semibold tracking-tight text-ink">{tool.name}</h1>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-3">
+            Revision {tool.revision} · changed {formatDateTime(tool.updated_at)}
+            {tool.archived && <Badge>Archived</Badge>}
+          </p>
+        </div>
+        {canManage && (
+          <div className="flex items-center gap-2">
+            {tool.archived ? (
+              <Button variant="secondary" disabled={busy} onClick={() => setArchived(false)}>
+                Restore
+              </Button>
+            ) : (
+              <>
+                <Button variant="secondary" disabled={busy} onClick={() => setArchived(true)}>
+                  Archive
+                </Button>
+                <Button type="submit" disabled={busy || !dirty}>
+                  {busy ? "Saving…" : "Save"}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </header>
+      {error && <ErrorNotice error={error} onDismiss={() => setError(undefined)} />}
+      {canManage && !tool.archived && (
+        <p className="text-xs text-ink-3">
+          Published agents keep the version of this tool they were published with until they are published again. New
+          credentials apply to every agent at once.
+        </p>
+      )}
+      <Card>
+        <ToolForm
+          value={draft}
+          readOnly={readOnly}
+          // After switching authentication the stored credentials no longer apply.
+          hasStoredSecret={tool.has_secret && !authChanged}
+          onChange={setDraft}
+        />
+      </Card>
+      </form>
+      {/* Outside the form: pressing Enter in a test field must not save the tool. */}
+      {canManage && !tool.archived && <TestPanel tool={tool} unsaved={dirty} />}
+    </div>
+  );
+}
+
+type ArgumentValue = string | boolean;
+
+function toArgument(parameter: ToolParameter, value: ArgumentValue): unknown {
+  if (parameter.type === "boolean") return value === true;
+  if (parameter.type === "number" || parameter.type === "integer") return Number(value);
+  return value;
+}
+
+/** Runs the saved tool once, with real requests, as an agent would. */
+function TestPanel({ tool, unsaved }: { tool: Tool; unsaved: boolean }) {
+  const parameters = tool.spec.parameters ?? [];
+  const [values, setValues] = useState<Record<string, ArgumentValue>>({});
+  const [result, setResult] = useState<ToolTestResult>();
+  const [error, setError] = useState<Error>();
+  const [running, setRunning] = useState(false);
+  const missingSecret = SECRET_FIELDS[tool.spec.auth.type].length > 0 && !tool.has_secret;
+
+  async function test() {
+    setRunning(true);
+    setError(undefined);
+    setResult(undefined);
+    // Empty optional fields are left out, as the model would leave them out.
+    const args = Object.fromEntries(
+      parameters
+        .filter((p) => values[p.name] !== undefined && values[p.name] !== "")
+        .map((p) => [p.name, toArgument(p, values[p.name])]),
+    );
+    try {
+      setResult(
+        unwrap(
+          await api.POST("/api/tools/{tool_id}/test", {
+            params: { path: { tool_id: tool.id } },
+            body: { arguments: args },
+          }),
+        ),
+      );
+    } catch (err) {
+      setError(asError(err, "Could not run the test"));
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader title="Test" />
+      <div className="space-y-3 px-5 py-4">
+        <p className="text-xs text-ink-3">
+          Sends a real request with the saved settings{unsaved && " (save your changes first to test them)"}.
+        </p>
+        {parameters.map((parameter) => (
+          <div key={parameter.name}>
+            {parameter.type === "boolean" ? (
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={values[parameter.name] === true}
+                  onChange={(e) => setValues({ ...values, [parameter.name]: e.target.checked })}
+                  className="size-4"
+                />
+                <span className="font-mono">{parameter.name}</span>
+              </label>
+            ) : (
+              <>
+                <label htmlFor={`test-${parameter.name}`} className="mb-1 block font-mono text-sm text-ink-2">
+                  {parameter.name}
+                  {!parameter.required && <span className="font-sans text-xs text-ink-3"> (optional)</span>}
+                </label>
+                {parameter.enum ? (
+                  <select
+                    id={`test-${parameter.name}`}
+                    value={String(values[parameter.name] ?? "")}
+                    onChange={(e) => setValues({ ...values, [parameter.name]: e.target.value })}
+                    className={`${inputClass} sm:w-80`}
+                  >
+                    <option value="">—</option>
+                    {parameter.enum.map((option) => (
+                      <option key={option}>{option}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id={`test-${parameter.name}`}
+                    type={parameter.type === "string" ? "text" : "number"}
+                    step={parameter.type === "integer" ? 1 : "any"}
+                    value={String(values[parameter.name] ?? "")}
+                    placeholder={parameter.description}
+                    onChange={(e) => setValues({ ...values, [parameter.name]: e.target.value })}
+                    className={`${inputClass} sm:w-80`}
+                  />
+                )}
+              </>
+            )}
+          </div>
+        ))}
+        {missingSecret && <p className="text-sm text-warn">Add the credentials and save before testing.</p>}
+        <Button variant="secondary" disabled={running || missingSecret} onClick={() => void test()}>
+          {running ? "Running…" : "Run test"}
+        </Button>
+        {error && <ErrorNotice error={error} onDismiss={() => setError(undefined)} />}
+        {result && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <Badge tone={result.ok ? "good" : "bad"}>{result.ok ? "Succeeded" : "Failed"}</Badge>
+              {result.http_status !== null && <span className="text-ink-2">HTTP {result.http_status}</span>}
+              <span className="text-ink-3">{Math.round(result.duration_ms)} ms</span>
+            </div>
+            <p className="text-xs text-ink-3">What the agent would receive:</p>
+            <pre className="max-h-80 overflow-auto rounded-control border border-line bg-subtle p-3 text-xs whitespace-pre-wrap text-ink">
+              {result.output}
+            </pre>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}

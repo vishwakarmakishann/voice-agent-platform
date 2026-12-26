@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from voice_platform.agent_definitions.definition import AgentDefinition, TurnHandling
 from voice_platform.config import AgentSettings, LlmSpec, SttProvider, TtsProvider
+from voice_platform.tools.spec import HttpToolSpec
 
 
 class _Frozen(BaseModel):
@@ -34,6 +36,15 @@ class TtsConfig(_Frozen):
     model: str
 
 
+class HttpToolConfig(_Frozen):
+    """An HTTP tool as the call used it (secrets are never part of it)."""
+
+    id: uuid.UUID
+    name: str
+    revision: int
+    spec: HttpToolSpec
+
+
 class CallConfig(_Frozen):
     format_version: Literal[1] = 1
     prompt: str
@@ -48,11 +59,17 @@ class CallConfig(_Frozen):
     # Decides what unset turn handling meant; None in snapshots recorded before it was captured.
     livekit_cloud_inference: bool | None = None
     tools: list[str]
+    http_tools: list[HttpToolConfig] = []  # empty in snapshots recorded before tools existed
     timezone: str | None
     recording_enabled: bool
 
     @classmethod
-    def from_definition(cls, definition: AgentDefinition, settings: AgentSettings) -> CallConfig:
+    def from_definition(
+        cls,
+        definition: AgentDefinition,
+        settings: AgentSettings,
+        http_tools: list[HttpToolConfig] | None = None,
+    ) -> CallConfig:
         d = definition
         return cls(
             prompt=d.prompt,
@@ -72,6 +89,7 @@ class CallConfig(_Frozen):
             turn_handling=d.turn_handling,
             livekit_cloud_inference=settings.livekit_cloud_inference,
             tools=list(d.tools),
+            http_tools=http_tools or [],
             timezone=d.timezone,
             recording_enabled=d.recording_enabled,
         )

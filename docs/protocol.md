@@ -42,6 +42,8 @@ in progress.
 ### `tool_call`
 
 Sent after the agent runs a tool. `after_position` is the position of the last turn before it.
+HTTP tools also carry `duration_ms` (how long the request took) and `http_status` (the response
+status, or `null` when no response arrived, e.g. a timeout); both are `null` for built-in tools.
 
 ```json
 { "v": 1, "type": "tool_call", "after_position": 1, "name": "get_current_time", "arguments": {}, "output": "Thursday 24 December 2026, 18:05 (Asia/Kolkata)", "is_error": false }

@@ -20,6 +20,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 from livekit import rtc
 from livekit.agents import (
     DEFAULT_API_CONNECT_OPTIONS,
@@ -43,11 +44,12 @@ from livekit.agents.voice.events import (
 )
 
 from voice_platform.agent.events import EventPublisher
+from voice_platform.agent.http_tools import ToolRun, build_http_tools
 from voice_platform.agent.persistence import CallWriter
 from voice_platform.agent.tools import build_tools
 from voice_platform.agent_definitions.definition import AgentDefinition, TurnHandling
 from voice_platform.agent_definitions.repository import load_version_for_call
-from voice_platform.calls.config_snapshot import CallConfig
+from voice_platform.calls.config_snapshot import CallConfig, HttpToolConfig
 from voice_platform.calls.repository import CallOutcome, CallRepository, TurnData
 from voice_platform.config import AgentSettings
 from voice_platform.db.engine import Database
@@ -55,6 +57,8 @@ from voice_platform.enums import AnalysisStatus, CallChannel, CallStatus, EndRea
 from voice_platform.logging_setup import bind_call_id
 from voice_platform.providers import build_pipeline
 from voice_platform.storage import Storage, recording_key
+from voice_platform.tools.repository import CallTool, load_call_tools
+from voice_platform.tools.secrets import SecretBox
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +159,11 @@ class CallController:
         # Loaded from the agent version when the call starts.
         self.agent_id: uuid.UUID | None = None
         self.definition: AgentDefinition | None = None
+        self._call_tools: list[CallTool] = []
+        # HTTP tools: one client per call with tools (each tool sets its own timeout), and the
+        # measurements of each tool call, keyed by the model's call id, until it is recorded.
+        self._tool_client: httpx.AsyncClient | None = None
+        self._tool_runs: dict[str, ToolRun] = {}
         self.db = Database(settings, pool_size=1, max_overflow=1)
         self.writer = CallWriter(self.db, self.call_id)
         self.session: AgentSession | None = None
@@ -186,12 +195,18 @@ class CallController:
             agent, version = await load_version_for_call(
                 session, self.agent_version_id, self.organization_id
             )
+            definition = AgentDefinition.model_validate(version.definition)
+            self._call_tools = await load_call_tools(
+                session, self.organization_id, version, definition.http_tools
+            )
         self.agent_id = agent.id
-        return AgentDefinition.model_validate(version.definition)
+        return definition
 
     async def _start(self) -> None:
         definition = await self._load_definition()
         self.definition = definition
+        if self._call_tools:
+            self._tool_client = httpx.AsyncClient()
         await self.ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
         self._events = EventPublisher(self.ctx.room)
         participant = await self.ctx.wait_for_participant()
@@ -214,7 +229,19 @@ class CallController:
         identity = participant.identity
         self._caller_identity = identity
         # Recorded from the same definition the session runs, so the call can be reproduced.
-        config = CallConfig.from_definition(definition, self.settings)
+        config = CallConfig.from_definition(
+            definition,
+            self.settings,
+            http_tools=[
+                HttpToolConfig(
+                    id=t.snapshot.id,
+                    name=t.snapshot.name,
+                    revision=t.snapshot.revision,
+                    spec=t.snapshot.spec,
+                )
+                for t in self._call_tools
+            ],
+        )
         agent_id = self.agent_id
         # The call's start: transcript offsets are measured from it and it is stored as
         # `started_at`, so offset + started_at is exactly when each turn was spoken.
@@ -255,7 +282,23 @@ class CallController:
         session.on("close", self._on_close)
 
         await session.start(
-            agent=Agent(instructions=definition.prompt, tools=build_tools(definition)),
+            agent=Agent(
+                instructions=definition.prompt,
+                tools=[
+                    *build_tools(definition),
+                    *(
+                        build_http_tools(
+                            self._call_tools,
+                            secrets=SecretBox(self.settings.secret_encryption_key),
+                            client=self._tool_client,
+                            settings=self.settings,
+                            runs=self._tool_runs,
+                        )
+                        if self._tool_client is not None
+                        else []
+                    ),
+                ],
+            ),
             room=self.ctx.room,
             room_options=room_io.RoomOptions(
                 participant_identity=identity,
@@ -347,6 +390,9 @@ class CallController:
             is_error = bool(output and output.is_error)
             position = self._position
             name = call.name
+            run = self._tool_runs.pop(call.call_id, None)  # HTTP tools only
+            duration_ms = run.duration_ms if run else None
+            http_status = run.http_status if run else None
 
             async def write(
                 repo: CallRepository,
@@ -355,6 +401,8 @@ class CallController:
                 result: str | None = result,
                 is_error: bool = is_error,
                 position: int = position,
+                duration_ms: float | None = duration_ms,
+                http_status: int | None = http_status,
             ) -> None:
                 await repo.add_tool_call(
                     self.call_id,
@@ -363,6 +411,8 @@ class CallController:
                     arguments=arguments,
                     output=result,
                     is_error=is_error,
+                    duration_ms=duration_ms,
+                    http_status=http_status,
                 )
 
             self.writer.submit(f"tool {name}", write)
@@ -374,6 +424,8 @@ class CallController:
                     arguments=arguments,
                     output=result,
                     is_error=is_error,
+                    duration_ms=duration_ms,
+                    http_status=http_status,
                 )
 
     def _on_error(self, event: ErrorEvent) -> None:
@@ -454,6 +506,8 @@ class CallController:
             logger.exception("Failed to build the call outcome")
         finally:
             await self.writer.aclose(self.settings.call_finalize_timeout_seconds)
+            if self._tool_client is not None:
+                await self._tool_client.aclose()
             await self.db.dispose()
 
     def _final_status(self) -> tuple[CallStatus, EndReason]:

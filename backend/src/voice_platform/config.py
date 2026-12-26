@@ -97,6 +97,12 @@ class CommonSettings(BaseSettings):
     # model and voice-activity interruptions, in every run mode.
     livekit_cloud_inference: bool = False
 
+    # Tools. SECRET_ENCRYPTION_KEY: comma-separated Fernet keys (the first encrypts); required in
+    # production. Private network addresses are refused unless allowed (local development).
+    secret_encryption_key: SecretStr | None = None
+    tools_allow_private_networks: bool = False
+    tool_response_max_bytes: int = Field(default=1_000_000, ge=1_000)
+
     storage_backend: Literal["local"] = "local"
     storage_local_dir: Path
 
@@ -118,6 +124,10 @@ class CommonSettings(BaseSettings):
     @model_validator(mode="after")
     def _check_production_safety(self) -> Self:
         if self.is_production:
+            if self.secret_encryption_key is None:
+                raise ValueError("APP_ENV=production requires SECRET_ENCRYPTION_KEY")
+            if self.tools_allow_private_networks:
+                raise ValueError("APP_ENV=production refuses TOOLS_ALLOW_PRIVATE_NETWORKS")
             pair = (self.livekit_api_key, self.livekit_api_secret.get_secret_value())
             if pair in _DEV_LIVEKIT_CREDENTIALS or len(pair[1]) < 32:
                 raise ValueError(
