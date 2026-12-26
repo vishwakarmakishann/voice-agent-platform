@@ -4,7 +4,7 @@ UV := uv run --project backend
 COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: help setup env migrate dev livekit api agent analytics web user test test-unit lint format typecheck openapi docker-up docker-dev docker-down docker-user
+.PHONY: help setup env migrate dev livekit api agent analytics web user org test test-unit lint format typecheck openapi docker-up docker-dev docker-down docker-user docker-org
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -36,8 +36,11 @@ analytics: ## Run only the analytics worker
 web: ## Run only the web app
 	scripts/with-env.sh scripts/run-web.sh
 
-user: ## Create a dashboard admin: make user EMAIL=you@example.com
-	$(UV) voice-platform create-user --role admin --email $(EMAIL)
+user: ## Create a platform admin: make user EMAIL=you@example.com
+	$(UV) voice-platform create-user --platform-admin --email $(EMAIL)
+
+org: ## Create an organization: make org NAME="Acme" SLUG=acme OWNER=you@example.com
+	$(UV) voice-platform create-org --name "$(NAME)" --slug $(SLUG) --owner $(OWNER)
 
 # --- Quality ------------------------------------------------------------------------------------
 
@@ -66,5 +69,8 @@ docker-dev: env ## Docker with hot reload (source mounted into the containers)
 	$(COMPOSE) -f docker-compose.yml -f docker-compose.dev.yml up --build
 docker-down: ## Stop the Docker stack
 	$(COMPOSE) down
-docker-user: ## Create a dashboard admin in Docker: make docker-user EMAIL=you@example.com
-	$(COMPOSE) run --rm api create-user --role admin --email $(EMAIL)
+docker-user: ## Create a platform admin in Docker: make docker-user EMAIL=you@example.com
+	$(COMPOSE) run --rm api create-user --platform-admin --email $(EMAIL)
+
+docker-org: ## Create an organization in Docker: make docker-org NAME="Acme" SLUG=acme OWNER=you@example.com
+	$(COMPOSE) run --rm api create-org --name "$(NAME)" --slug $(SLUG) --owner $(OWNER)

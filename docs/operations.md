@@ -64,7 +64,10 @@ Production checklist:
 
 | Task | Local | Docker |
 | :-- | :-- | :-- |
-| Create an admin | `make user EMAIL=…` | `make docker-user EMAIL=…` |
+| Create a platform admin | `make user EMAIL=…` | `make docker-user EMAIL=…` |
+| Create an organization | `make org NAME="Acme" SLUG=acme OWNER=…` (or the dashboard, as platform admin) | `make docker-org NAME=… SLUG=… OWNER=…` |
+| Add someone to an organization | Members page (owner or admin of that organization) | same |
 | Apply migrations | `make migrate` | runs automatically on `up` |
-| Re-run analysis for a call | Call detail page, "Re-run analysis" (admin) | same |
-| Reset a password | `PATCH /api/users/{id}` with `{"password": "…"}` as an admin (signs the user out everywhere); a dashboard form is on the roadmap | same |
+| Re-run analysis for a call | Call detail page, "Re-run analysis" (organization admin) | same |
+| Change your password | Account page (signs out your other sessions) | same |
+| Reset someone's password | Accounts page, as platform admin (signs the user out everywhere) | same |

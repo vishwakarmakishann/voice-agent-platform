@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import uuid
 from datetime import timedelta
 
 from sqlalchemy import delete, select
@@ -20,7 +21,11 @@ def _hash(token: str) -> str:
 
 
 async def create_session(
-    db: AsyncSession, user: User, ttl: timedelta, user_agent: str | None
+    db: AsyncSession,
+    user: User,
+    ttl: timedelta,
+    user_agent: str | None,
+    organization_id: uuid.UUID | None,
 ) -> str:
     token = secrets.token_urlsafe(32)
     now = utcnow()
@@ -32,29 +37,36 @@ async def create_session(
             last_seen_at=now,
             expires_at=now + ttl,
             user_agent=(user_agent or "")[:500] or None,
+            organization_id=organization_id,
         )
     )
     user.last_login_at = now
     return token
 
 
-async def resolve_session(db: AsyncSession, token: str) -> User | None:
-    """Return the active user for a valid, unexpired session token."""
+async def resolve_session(db: AsyncSession, token: str) -> UserSession | None:
+    """Return the session (with its user) for a valid, unexpired token of an active user."""
     row = await db.scalar(select(UserSession).where(UserSession.token_hash == _hash(token)))
     now = utcnow()
     if row is None or row.expires_at <= now or not row.user.is_active:
         return None
     if now - row.last_seen_at > _TOUCH_INTERVAL:
         row.last_seen_at = now
-    return row.user
+    return row
 
 
 async def revoke_session(db: AsyncSession, token: str) -> None:
     await db.execute(delete(UserSession).where(UserSession.token_hash == _hash(token)))
 
 
-async def revoke_user_sessions(db: AsyncSession, user_id: object) -> None:
-    await db.execute(delete(UserSession).where(UserSession.user_id == user_id))
+async def revoke_user_sessions(
+    db: AsyncSession, user_id: uuid.UUID, *, keep_token_hash: str | None = None
+) -> None:
+    """Sign the user out everywhere, except (optionally) the session making the change."""
+    statement = delete(UserSession).where(UserSession.user_id == user_id)
+    if keep_token_hash is not None:
+        statement = statement.where(UserSession.token_hash != keep_token_hash)
+    await db.execute(statement)
 
 
 async def purge_expired_sessions(db: AsyncSession) -> int:

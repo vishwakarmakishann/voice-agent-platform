@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import uuid
 from pathlib import Path
 from typing import Protocol
 
@@ -63,5 +64,5 @@ def build_storage(settings: CommonSettings) -> Storage:
     raise ValueError(f"Unsupported STORAGE_BACKEND '{settings.storage_backend}'")
 
 
-def recording_key(call_id: str) -> str:
-    return f"recordings/{call_id}.ogg"
+def recording_key(organization_id: uuid.UUID, call_id: uuid.UUID) -> str:
+    return f"recordings/{organization_id}/{call_id}.ogg"

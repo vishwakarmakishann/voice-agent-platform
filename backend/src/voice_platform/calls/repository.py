@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import Text, Update, and_, cast, func, or_, select, tuple_, update
+from sqlalchemy import ColumnElement, Text, Update, and_, cast, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from voice_platform.db.base import utcnow
@@ -17,6 +17,8 @@ from voice_platform.enums import AnalysisStatus, CallChannel, CallStatus, EndRea
 
 DeletedFilter = Literal["exclude", "only", "include"]
 _OPEN_STATUSES = (CallStatus.PENDING, CallStatus.IN_PROGRESS)
+
+CallDetailRows = tuple[Call, list[CallTurn], list[CallToolCall], list[CallError]]
 
 
 # ---------------------------------------------------------------------------
@@ -83,26 +85,13 @@ def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
 
 
 class CallRepository:
+    """The system view of calls across all organizations, for the agent, the analytics worker and
+    LiveKit webhooks. User-facing reads go through `OrgCallRepository`."""
+
     def __init__(self, session: AsyncSession) -> None:
         self.db = session
 
-    async def _update_calls(self, statement: Update) -> list[uuid.UUID]:
-        """Run an UPDATE on `calls` and return the ids of the rows it changed."""
-        return list((await self.db.scalars(statement.returning(Call.id))).all())
-
-    # -- creation & lifecycle (API + agent) ---------------------------------
-
-    async def create_web_call(self, room_name: str, created_by_user_id: uuid.UUID | None) -> Call:
-        call = Call(
-            room_name=room_name,
-            channel=CallChannel.WEB,
-            created_by_user_id=created_by_user_id,
-            status=CallStatus.PENDING,
-            analysis_status=AnalysisStatus.NOT_REQUESTED,
-        )
-        self.db.add(call)
-        await self.db.flush()
-        return call
+    # -- lifecycle (agent) ----------------------------------------------------
 
     async def get(self, call_id: uuid.UUID) -> Call | None:
         return await self.db.get(Call, call_id)
@@ -113,6 +102,7 @@ class CallRepository:
         *,
         room_name: str,
         channel: CallChannel,
+        organization_id: uuid.UUID,
         participant_identity: str | None,
         models: dict[str, str],
     ) -> None:
@@ -121,6 +111,7 @@ class CallRepository:
         if call is None:
             call = Call(
                 id=call_id,
+                organization_id=organization_id,
                 room_name=room_name,
                 channel=channel,
                 status=CallStatus.PENDING,
@@ -193,10 +184,11 @@ class CallRepository:
         The room usually closes moments *before* the agent writes the outcome (the agent deletes
         the room on hang-up, then finalizes), so this must not decide the call's status itself.
         """
-        changed = await self._update_calls(
+        changed = await _update_calls(
+            self.db,
             update(Call)
             .where(Call.room_name == room_name, Call.room_finished_at.is_(None))
-            .values(room_finished_at=utcnow())
+            .values(room_finished_at=utcnow()),
         )
         return len(changed)
 
@@ -212,7 +204,8 @@ class CallRepository:
         That is: calls whose caller never joined, that ran past the maximum call duration, or
         whose room finished longer ago than the agent's finalize budget.
         """
-        changed = await self._update_calls(
+        changed = await _update_calls(
+            self.db,
             update(Call)
             .where(
                 or_(
@@ -229,16 +222,113 @@ class CallRepository:
                 end_reason=EndReason.ABANDONED,
                 ended_at=utcnow(),
                 analysis_status=AnalysisStatus.SKIPPED,
-            )
+            ),
         )
         return len(changed)
 
-    # -- reads (API) ----------------------------------------------------------
+    # -- analytics queue ------------------------------------------------------
+
+    async def get_detail(self, call_id: uuid.UUID) -> CallDetailRows | None:
+        call = await self.db.get(Call, call_id)
+        return await _with_children(self.db, call) if call is not None else None
+
+    async def claim_for_analysis(self, batch_size: int) -> list[uuid.UUID]:
+        """Atomically move up to `batch_size` due calls to RUNNING. Safe with many workers."""
+        due = (
+            select(Call.id)
+            .where(
+                Call.analysis_status == AnalysisStatus.PENDING,
+                Call.analysis_available_at <= utcnow(),
+                Call.deleted_at.is_(None),
+            )
+            .order_by(Call.analysis_available_at)
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
+        )
+        result = await self.db.execute(
+            update(Call)
+            .where(Call.id.in_(due.scalar_subquery()))
+            .values(
+                analysis_status=AnalysisStatus.RUNNING,
+                analysis_attempts=Call.analysis_attempts + 1,
+                updated_at=utcnow(),
+            )
+            .returning(Call.id)
+        )
+        return list(result.scalars().all())
+
+    async def requeue_stuck_analysis(self, running_before: datetime) -> int:
+        """Return RUNNING jobs whose worker died back to the queue."""
+        changed = await _update_calls(
+            self.db,
+            update(Call)
+            .where(Call.analysis_status == AnalysisStatus.RUNNING, Call.updated_at < running_before)
+            .values(analysis_status=AnalysisStatus.PENDING, analysis_available_at=utcnow()),
+        )
+        return len(changed)
+
+    async def save_analysis(self, call_id: uuid.UUID, values: dict[str, Any]) -> None:
+        await self.db.execute(
+            update(Call)
+            .where(Call.id == call_id)
+            .values(
+                **values,
+                analysis_status=AnalysisStatus.COMPLETED,
+                analysis_error=None,
+                analyzed_at=utcnow(),
+            )
+        )
+
+    async def fail_analysis(
+        self, call_id: uuid.UUID, error: str, *, retry_after: timedelta | None
+    ) -> None:
+        await self.db.execute(
+            update(Call)
+            .where(Call.id == call_id)
+            .values(
+                analysis_status=AnalysisStatus.PENDING if retry_after else AnalysisStatus.FAILED,
+                analysis_available_at=utcnow() + retry_after if retry_after else None,
+                analysis_error=error[:2000],
+            )
+        )
+
+
+class OrgCallRepository:
+    """Calls as one organization sees them. Every query is scoped to `organization_id`; the API
+    uses only this class, so a call of another organization behaves as if it did not exist."""
+
+    def __init__(self, session: AsyncSession, organization_id: uuid.UUID) -> None:
+        self.db = session
+        self.organization_id = organization_id
+
+    @property
+    def _in_org(self) -> ColumnElement[bool]:
+        return Call.organization_id == self.organization_id
+
+    async def create_web_call(self, room_name: str, created_by_user_id: uuid.UUID | None) -> Call:
+        call = Call(
+            organization_id=self.organization_id,
+            room_name=room_name,
+            channel=CallChannel.WEB,
+            created_by_user_id=created_by_user_id,
+            status=CallStatus.PENDING,
+            analysis_status=AnalysisStatus.NOT_REQUESTED,
+        )
+        self.db.add(call)
+        await self.db.flush()
+        return call
+
+    async def get(self, call_id: uuid.UUID) -> Call | None:
+        return await self.db.scalar(select(Call).where(Call.id == call_id, self._in_org))
+
+    async def get_detail(self, call_id: uuid.UUID) -> CallDetailRows | None:
+        call = await self.get(call_id)
+        return await _with_children(self.db, call) if call is not None else None
 
     async def list_calls(
         self, filters: CallFilters, *, limit: int, cursor: str | None
     ) -> tuple[list[Call], str | None]:
-        stmt = select(Call)
+        stmt = select(Call).where(self._in_org)
         if filters.deleted == "exclude":
             stmt = stmt.where(Call.deleted_at.is_(None))
         elif filters.deleted == "only":
@@ -271,117 +361,36 @@ class CallRepository:
         next_cursor = encode_cursor(rows[limit - 1]) if len(rows) > limit else None
         return rows[:limit], next_cursor
 
-    async def get_detail(
-        self, call_id: uuid.UUID
-    ) -> tuple[Call, list[CallTurn], list[CallToolCall], list[CallError]] | None:
-        call = await self.db.get(Call, call_id)
-        if call is None:
-            return None
-        turns = (
-            await self.db.scalars(
-                select(CallTurn).where(CallTurn.call_id == call_id).order_by(CallTurn.position)
-            )
-        ).all()
-        tools = (
-            await self.db.scalars(
-                select(CallToolCall)
-                .where(CallToolCall.call_id == call_id)
-                .order_by(CallToolCall.id)
-            )
-        ).all()
-        errors = (
-            await self.db.scalars(
-                select(CallError).where(CallError.call_id == call_id).order_by(CallError.id)
-            )
-        ).all()
-        return call, list(turns), list(tools), list(errors)
-
     async def set_deleted(self, call_id: uuid.UUID, deleted: bool) -> bool:
-        changed = await self._update_calls(
-            update(Call).where(Call.id == call_id).values(deleted_at=utcnow() if deleted else None)
+        changed = await _update_calls(
+            self.db,
+            update(Call)
+            .where(Call.id == call_id, self._in_org)
+            .values(deleted_at=utcnow() if deleted else None),
         )
         return bool(changed)
 
     async def request_analysis(self, call_id: uuid.UUID) -> bool:
         """Queue a finished call for (re-)analysis. Returns False if the call is still open."""
-        changed = await self._update_calls(
+        changed = await _update_calls(
+            self.db,
             update(Call)
-            .where(Call.id == call_id, Call.status.not_in(_OPEN_STATUSES))
+            .where(Call.id == call_id, self._in_org, Call.status.not_in(_OPEN_STATUSES))
             .values(
                 analysis_status=AnalysisStatus.PENDING,
                 analysis_attempts=0,
                 analysis_error=None,
                 analysis_available_at=utcnow(),
-            )
+            ),
         )
         return bool(changed)
 
-    # -- analytics queue ------------------------------------------------------
-
-    async def claim_for_analysis(self, batch_size: int) -> list[uuid.UUID]:
-        """Atomically move up to `batch_size` due calls to RUNNING. Safe with many workers."""
-        due = (
-            select(Call.id)
-            .where(
-                Call.analysis_status == AnalysisStatus.PENDING,
-                Call.analysis_available_at <= utcnow(),
-                Call.deleted_at.is_(None),
-            )
-            .order_by(Call.analysis_available_at)
-            .limit(batch_size)
-            .with_for_update(skip_locked=True)
-        )
-        result = await self.db.execute(
-            update(Call)
-            .where(Call.id.in_(due.scalar_subquery()))
-            .values(
-                analysis_status=AnalysisStatus.RUNNING,
-                analysis_attempts=Call.analysis_attempts + 1,
-                updated_at=utcnow(),
-            )
-            .returning(Call.id)
-        )
-        return list(result.scalars().all())
-
-    async def requeue_stuck_analysis(self, running_before: datetime) -> int:
-        """Return RUNNING jobs whose worker died back to the queue."""
-        changed = await self._update_calls(
-            update(Call)
-            .where(Call.analysis_status == AnalysisStatus.RUNNING, Call.updated_at < running_before)
-            .values(analysis_status=AnalysisStatus.PENDING, analysis_available_at=utcnow())
-        )
-        return len(changed)
-
-    async def save_analysis(self, call_id: uuid.UUID, values: dict[str, Any]) -> None:
-        await self.db.execute(
-            update(Call)
-            .where(Call.id == call_id)
-            .values(
-                **values,
-                analysis_status=AnalysisStatus.COMPLETED,
-                analysis_error=None,
-                analyzed_at=utcnow(),
-            )
-        )
-
-    async def fail_analysis(
-        self, call_id: uuid.UUID, error: str, *, retry_after: timedelta | None
-    ) -> None:
-        await self.db.execute(
-            update(Call)
-            .where(Call.id == call_id)
-            .values(
-                analysis_status=AnalysisStatus.PENDING if retry_after else AnalysisStatus.FAILED,
-                analysis_available_at=utcnow() + retry_after if retry_after else None,
-                analysis_error=error[:2000],
-            )
-        )
-
-    # -- stats ----------------------------------------------------------------
-
     async def stats(self, created_from: datetime, created_to: datetime) -> dict[str, Any]:
         in_range = and_(
-            Call.created_at >= created_from, Call.created_at < created_to, Call.deleted_at.is_(None)
+            self._in_org,
+            Call.created_at >= created_from,
+            Call.created_at < created_to,
+            Call.deleted_at.is_(None),
         )
 
         status_rows = await self.db.execute(
@@ -438,6 +447,24 @@ class CallRepository:
             "latency": latency,
             "calls_per_day": [{"day": d, "count": c} for d, c in per_day.all()],
         }
+
+
+async def _update_calls(db: AsyncSession, statement: Update) -> list[uuid.UUID]:
+    """Run an UPDATE on `calls` and return the ids of the rows it changed."""
+    return list((await db.scalars(statement.returning(Call.id))).all())
+
+
+async def _with_children(db: AsyncSession, call: Call) -> CallDetailRows:
+    turns = await db.scalars(
+        select(CallTurn).where(CallTurn.call_id == call.id).order_by(CallTurn.position)
+    )
+    tools = await db.scalars(
+        select(CallToolCall).where(CallToolCall.call_id == call.id).order_by(CallToolCall.id)
+    )
+    errors = await db.scalars(
+        select(CallError).where(CallError.call_id == call.id).order_by(CallError.id)
+    )
+    return call, list(turns.all()), list(tools.all()), list(errors.all())
 
 
 def _as_dict(obj: Any) -> dict[str, Any]:

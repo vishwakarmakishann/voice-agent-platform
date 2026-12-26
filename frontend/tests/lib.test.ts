@@ -4,6 +4,7 @@ import { fillDays } from "../src/features/analytics/daily-calls";
 import { errorOutcome, errorSourceLabel, groupRepeatedErrors } from "../src/lib/errors";
 import { formatDuration, formatMs, humanize } from "../src/lib/format";
 import { parseAppEvent } from "../src/lib/protocol";
+import { slugify } from "../src/lib/slug";
 
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 
@@ -62,5 +63,15 @@ describe("errors", () => {
     expect(errorSourceLabel("tool_runner")).toBe("Tool runner");
     expect(errorOutcome(stt(1, true))).toBe("retried");
     expect(errorOutcome(stt(1, false))).toBe("gave up");
+  });
+});
+
+describe("slugify", () => {
+  it("suggests a valid organization short name", () => {
+    expect(slugify("Acme Corp.")).toBe("acme-corp");
+    expect(slugify("  Café & Co  ")).toBe("cafe-co");
+    expect(slugify("---")).toBe("");
+    expect(slugify("a".repeat(70))).toHaveLength(63);
+    expect(slugify(`${"a".repeat(62)} b`)).toBe("a".repeat(62));
   });
 });

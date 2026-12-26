@@ -9,16 +9,17 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from voice_platform.auth.passwords import MIN_PASSWORD_LENGTH
+from voice_platform.db.models import SLUG_PATTERN
 from voice_platform.enums import (
     AnalysisStatus,
     CallChannel,
     CallStatus,
     EndReason,
+    MemberRole,
     Resolution,
     Satisfaction,
     Sentiment,
     TurnRole,
-    UserRole,
 )
 
 
@@ -26,7 +27,7 @@ class _Out(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# -- auth & users -----------------------------------------------------------
+# -- auth & accounts -----------------------------------------------------------
 
 
 class LoginRequest(BaseModel):
@@ -34,28 +35,88 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=1000)
 
 
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1000)
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=1000)
+
+
 class UserOut(_Out):
     id: uuid.UUID
     email: str
     display_name: str | None
-    role: UserRole
+    is_platform_admin: bool
     is_active: bool
     created_at: datetime
     last_login_at: datetime | None
 
 
-class UserCreate(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=1000)
-    display_name: str | None = Field(default=None, max_length=200)
-    role: UserRole = UserRole.VIEWER
-
-
 class UserUpdate(BaseModel):
+    """Platform admins only: account-level changes that affect every organization."""
+
     display_name: str | None = Field(default=None, max_length=200)
-    role: UserRole | None = None
     is_active: bool | None = None
+    is_platform_admin: bool | None = None
     password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=1000)
+
+
+# -- organizations ------------------------------------------------------------
+
+
+class OrganizationOut(_Out):
+    id: uuid.UUID
+    name: str
+    slug: str
+    created_at: datetime
+
+
+class OrganizationSummary(OrganizationOut):
+    member_count: int
+
+
+class OrganizationCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    slug: str = Field(min_length=1, max_length=63, pattern=SLUG_PATTERN)
+
+
+class OrganizationUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class MembershipOut(_Out):
+    organization: OrganizationOut
+    role: MemberRole
+
+
+class MeOut(UserOut):
+    organizations: list[MembershipOut]
+    active_organization_id: uuid.UUID | None
+
+
+class ActiveOrganizationRequest(BaseModel):
+    organization_id: uuid.UUID
+
+
+class MemberOut(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    display_name: str | None
+    role: MemberRole
+    is_active: bool
+    last_login_at: datetime | None
+    joined_at: datetime
+
+
+class MemberAdd(BaseModel):
+    """Adds an existing account by email, or creates one (then `password` is required)."""
+
+    email: EmailStr
+    role: MemberRole = MemberRole.VIEWER
+    display_name: str | None = Field(default=None, max_length=200)
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=1000)
+
+
+class MemberUpdate(BaseModel):
+    role: MemberRole
 
 
 # -- calls --------------------------------------------------------------------

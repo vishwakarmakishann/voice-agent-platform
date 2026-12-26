@@ -1,0 +1,9 @@
+import type { Metadata } from "next";
+
+import { AccountSettings } from "@/features/accounts/account-settings";
+
+export const metadata: Metadata = { title: "Account" };
+
+export default function AccountPage() {
+  return <AccountSettings />;
+}

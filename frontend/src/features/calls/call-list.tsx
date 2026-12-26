@@ -53,7 +53,7 @@ function Models({ call }: { call: CallSummary }) {
 
 export function CallList() {
   const router = useRouter();
-  const { isAdmin } = useAuth();
+  const { canManage } = useAuth();
   const [filters, setFilters] = useState<Filters>({ deleted: "exclude" });
   const [search, setSearch] = useState("");
   const [more, setMore] = useState<{ items: CallSummary[]; cursor: string | null }>({ items: [], cursor: null });
@@ -155,7 +155,7 @@ export function CallList() {
             />
             Has errors
           </label>
-          {isAdmin && (
+          {canManage && (
             <label className="flex items-center gap-2 rounded-control border border-line-strong px-3 py-2 text-sm text-ink-2">
               <input
                 type="checkbox"
@@ -225,7 +225,7 @@ export function CallList() {
                   <th className="hidden px-3 py-3 xl:table-cell">Providers</th>
                   <th className="px-3 py-3 text-right">Turns</th>
                   <th className="px-3 py-3 text-right">Errors</th>
-                  {isAdmin && <th className="px-3 py-3"><span className="sr-only">Actions</span></th>}
+                  {canManage && <th className="px-3 py-3"><span className="sr-only">Actions</span></th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -264,7 +264,7 @@ export function CallList() {
                     <td className={cx("px-3 py-3.5 text-right tabular-nums", call.error_count > 0 && "font-semibold text-bad")}>
                       {call.error_count}
                     </td>
-                    {isAdmin && (
+                    {canManage && (
                       <td className="px-3 py-3.5 text-right">
                         <button
                           type="button"

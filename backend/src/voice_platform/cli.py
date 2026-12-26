@@ -7,6 +7,7 @@ import asyncio
 import getpass
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -77,9 +78,11 @@ def _cmd_create_user(args: argparse.Namespace) -> None:
     from voice_platform.auth.passwords import hash_password
     from voice_platform.config import get_common_settings
     from voice_platform.db.engine import Database
-    from voice_platform.db.models import User
-    from voice_platform.enums import UserRole
+    from voice_platform.db.models import Organization, OrganizationMember, User
+    from voice_platform.enums import MemberRole
 
+    if args.role and not args.org:
+        sys.exit("--role needs --org")
     password_hash = hash_password(_read_new_password())
 
     async def _create() -> None:
@@ -89,20 +92,87 @@ def _cmd_create_user(args: argparse.Namespace) -> None:
                 email = args.email.lower()
                 if await session.scalar(select(User).where(func.lower(User.email) == email)):
                     sys.exit(f"User {email} already exists")
-                session.add(
-                    User(
-                        email=email,
-                        display_name=args.name,
-                        password_hash=password_hash,
-                        role=UserRole(args.role),
-                        is_active=True,
+                organization = None
+                if args.org:
+                    organization = await session.scalar(
+                        select(Organization).where(Organization.slug == args.org)
                     )
+                    if organization is None:
+                        sys.exit(f"No organization with the short name {args.org!r}")
+                user = User(
+                    email=email,
+                    display_name=args.name,
+                    password_hash=password_hash,
+                    is_platform_admin=args.platform_admin,
+                    is_active=True,
                 )
+                session.add(user)
+                await session.flush()
+                if organization is not None:
+                    session.add(
+                        OrganizationMember(
+                            organization_id=organization.id,
+                            user_id=user.id,
+                            role=MemberRole(args.role or MemberRole.VIEWER),
+                        )
+                    )
+                    user.last_organization_id = organization.id
         finally:
             await db.dispose()
 
     asyncio.run(_create())
-    print(f"Created {args.role} user {args.email}")
+    kind = "platform admin" if args.platform_admin else "user"
+    joined = f" ({args.role or MemberRole.VIEWER} of {args.org})" if args.org else ""
+    print(f"Created {kind} {args.email}{joined}")
+
+
+def _cmd_create_org(args: argparse.Namespace) -> None:
+    from sqlalchemy import func, select
+
+    from voice_platform.config import get_common_settings
+    from voice_platform.db.engine import Database
+    from voice_platform.db.models import SLUG_PATTERN, Organization, OrganizationMember, User
+    from voice_platform.enums import MemberRole
+
+    if not re.fullmatch(SLUG_PATTERN, args.slug):
+        sys.exit("--slug: lowercase letters, digits and inner hyphens, at most 63 characters")
+
+    async def _create() -> None:
+        db = Database(get_common_settings())
+        try:
+            async with db.session() as session:
+                owner = None
+                if args.owner:
+                    owner_email = args.owner.lower()
+                    owner = await session.scalar(
+                        select(User).where(func.lower(User.email) == owner_email)
+                    )
+                    if owner is None:
+                        sys.exit(f"No user {owner_email}; create it first with create-user")
+                if await session.scalar(select(Organization).where(Organization.slug == args.slug)):
+                    sys.exit(f"The short name {args.slug!r} is already taken")
+                organization = Organization(
+                    name=args.name, slug=args.slug, created_by_user_id=owner.id if owner else None
+                )
+                session.add(organization)
+                await session.flush()
+                if owner is not None:
+                    session.add(
+                        OrganizationMember(
+                            organization_id=organization.id,
+                            user_id=owner.id,
+                            role=MemberRole.OWNER,
+                        )
+                    )
+                    owner.last_organization_id = organization.id
+        finally:
+            await db.dispose()
+
+    asyncio.run(_create())
+    print(
+        f"Created organization {args.name} ({args.slug})"
+        + (f", owner {args.owner}" if args.owner else "")
+    )
 
 
 def _cmd_openapi(args: argparse.Namespace) -> None:
@@ -136,11 +206,21 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("revision", nargs="?", default="head")
     p.set_defaults(func=_cmd_migrate)
 
-    p = sub.add_parser("create-user", help="Create a dashboard user")
+    p = sub.add_parser("create-user", help="Create a user account")
     p.add_argument("--email", required=True)
-    p.add_argument("--role", choices=["admin", "viewer"], default="viewer")
     p.add_argument("--name", default=None)
+    p.add_argument(
+        "--platform-admin", action="store_true", help="Can create organizations and manage accounts"
+    )
+    p.add_argument("--org", help="Short name of an organization to join")
+    p.add_argument("--role", choices=["owner", "admin", "viewer"], help="Role in --org (viewer)")
     p.set_defaults(func=_cmd_create_user)
+
+    p = sub.add_parser("create-org", help="Create an organization")
+    p.add_argument("--name", required=True)
+    p.add_argument("--slug", required=True, help="Short name: lowercase letters, digits, hyphens")
+    p.add_argument("--owner", help="Email of an existing user to make the owner")
+    p.set_defaults(func=_cmd_create_org)
 
     p = sub.add_parser("openapi", help="Print the OpenAPI schema (used to generate frontend types)")
     p.add_argument("--output", "-o")
