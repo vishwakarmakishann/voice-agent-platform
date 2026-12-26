@@ -21,6 +21,7 @@ from voice_platform.api.schemas import (
 from voice_platform.calls.repository import CallFilters, DeletedFilter, OrgCallRepository
 from voice_platform.db.models import Call
 from voice_platform.enums import CallChannel, CallStatus
+from voice_platform.workers import agent_available
 
 router = APIRouter(prefix="/api/calls", tags=["calls"])
 
@@ -67,6 +68,11 @@ async def start_call(
         missing = "Publish this agent before calling it"
     if version is None:
         raise HTTPException(status.HTTP_409_CONFLICT, missing)
+    if not await agent_available(session, settings.agent_name, settings.agent_stale_after_seconds):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The voice agent is not running or is still starting. Try again in a few seconds.",
+        )
     room_name = f"call-{uuid.uuid4()}"
     call = await OrgCallRepository(session, ctx.organization.id).create_web_call(
         room_name, user.id, agent_id=agent.id, agent_version_id=version.id

@@ -7,6 +7,7 @@ the same environment and cached per process.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 from livekit.agents import AgentServer, JobContext, JobProcess, cli
 
 from voice_platform.agent.call import CallController, parse_job_metadata
+from voice_platform.agent.heartbeat import WorkerHeartbeat
 from voice_platform.config import get_agent_settings
 from voice_platform.logging_setup import install_call_id_filter
 from voice_platform.providers import plugin_modules
@@ -82,5 +84,14 @@ def run(argv: list[str]) -> None:
     )
     # Explicit dispatch: the agent only joins rooms that request it by name (see api/routers/calls).
     server.rtc_session(entrypoint, agent_name=settings.agent_name, on_session_end=on_session_end)
+    heartbeat = WorkerHeartbeat(settings)
+    server.on("worker_registered", heartbeat.on_registered)
     sys.argv = ["voice-platform agent", *argv]
-    cli.run_app(server)
+    try:
+        cli.run_app(server)
+    finally:
+        try:
+            asyncio.run(heartbeat.remove_record())
+        except Exception:
+            # Not fatal: the record goes stale on its own within AGENT_STALE_AFTER_SECONDS.
+            logger.warning("Could not remove the worker heartbeat", exc_info=True)

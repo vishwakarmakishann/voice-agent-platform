@@ -33,6 +33,7 @@ class EndReason(StrEnum):
     ERROR = "error"
     SYSTEM_SHUTDOWN = "system_shutdown"
     ABANDONED = "abandoned"
+    NO_AGENT = "no_agent"  # the caller left before any agent joined
 
 
 class AnalysisStatus(StrEnum):

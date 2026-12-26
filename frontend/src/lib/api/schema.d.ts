@@ -1153,7 +1153,7 @@ export interface components {
          * EndReason
          * @enum {string}
          */
-        EndReason: "caller_hangup" | "agent_hangup" | "error" | "system_shutdown" | "abandoned";
+        EndReason: "caller_hangup" | "agent_hangup" | "error" | "system_shutdown" | "abandoned" | "no_agent";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */

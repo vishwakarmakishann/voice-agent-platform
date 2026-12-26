@@ -4,7 +4,6 @@ import {
   useConnectionState,
   useLocalParticipant,
   useRoomContext,
-  useTranscriptions,
   useVoiceAssistant,
 } from "@livekit/components-react";
 import { ConnectionState } from "livekit-client";
@@ -24,9 +23,10 @@ import { useAsync } from "@/lib/use-async";
 import { useCall } from "./call-provider";
 import { buildConversation, type Pending, type Row, type Segment } from "./conversation";
 import { SidePanel } from "./side-panel";
+import { SEGMENT_ATTRIBUTE } from "./transcription-streams";
+import { useTranscriptionStreams } from "./use-transcription-streams";
 
 const MAX_MESSAGE_LENGTH = 1000;
-const SEGMENT_ATTRIBUTE = "lk.segment_id";
 const FINAL_ATTRIBUTE = "lk.transcription_final";
 
 const AGENT_STATE_LABELS: Record<string, string> = {
@@ -42,7 +42,7 @@ const AGENT_STATE_LABELS: Record<string, string> = {
  * `timestamp` is when the segment's latest update was sent, by the agent worker's clock.
  */
 function useLiveSegments(localIdentity: string): Segment[] {
-  const transcriptions = useTranscriptions();
+  const transcriptions = useTranscriptionStreams();
   return useMemo(
     () =>
       transcriptions

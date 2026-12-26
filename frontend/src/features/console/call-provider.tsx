@@ -2,7 +2,7 @@
 
 import { LiveKitRoom, RoomAudioRenderer, useDataChannel } from "@livekit/components-react";
 import { ConnectionError, ConnectionErrorReason, Room } from "livekit-client";
-import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 
 import { api, type Schemas, type StartCallRequest, unwrap } from "@/lib/api/client";
 import { type AppEvent, APP_EVENTS_TOPIC, parseAppEvent } from "@/lib/protocol";
@@ -20,6 +20,13 @@ function isCancelledConnection(error: Error): boolean {
 }
 
 export type CallPhase = "idle" | "starting" | "live" | "ended";
+
+/**
+ * How long a call waits for the agent to join before it is ended with an explanation. The API
+ * only starts calls while an agent worker is running, so this covers a worker that stopped
+ * between the call starting and LiveKit sending it the job.
+ */
+const AGENT_JOIN_TIMEOUT_MS = 15_000;
 
 
 type CallContextValue = {
@@ -86,6 +93,18 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const onEvent = useCallback((event: AppEvent) => {
     setEvents((prev) => [...prev, { ...event, receivedAt: Date.now() }]);
   }, []);
+
+  // End a call no agent joined, instead of leaving the caller in silence.
+  useEffect(() => {
+    if (phase !== "live") return;
+    const timer = window.setTimeout(() => {
+      const agentJoined = [...room.remoteParticipants.values()].some((p) => p.isAgent);
+      if (agentJoined) return;
+      setError(new Error("No voice agent joined the call. Check that the agent is running, then try again."));
+      void room.disconnect();
+    }, AGENT_JOIN_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase, room]);
 
   const onDisconnected = useCallback(() => {
     setEndedAt(Date.now()); // only read while phase is "ended"; reset when a call starts

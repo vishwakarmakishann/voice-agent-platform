@@ -96,6 +96,10 @@ class CommonSettings(BaseSettings):
     # used. Off for self-hosted LiveKit: unset turn handling then means the local turn-detector
     # model and voice-activity interruptions, in every run mode.
     livekit_cloud_inference: bool = False
+    # Agent availability: a registered agent worker records that it is alive this often, and the
+    # API starts calls only while some worker has done so within the stale limit.
+    agent_heartbeat_seconds: float = Field(default=5, gt=0)
+    agent_stale_after_seconds: float = Field(default=20, gt=0)
 
     # Tools. SECRET_ENCRYPTION_KEY: comma-separated Fernet keys (the first encrypts); required in
     # production. Private network addresses are refused unless allowed (local development).
@@ -120,6 +124,14 @@ class CommonSettings(BaseSettings):
             if url.startswith(prefix):
                 return "postgresql+asyncpg://" + url[len(prefix) :]
         raise ValueError("DATABASE_URL must be a PostgreSQL URL (postgresql://...)")
+
+    @model_validator(mode="after")
+    def _check_heartbeat(self) -> Self:
+        if self.agent_stale_after_seconds < 2 * self.agent_heartbeat_seconds:
+            raise ValueError(
+                "AGENT_STALE_AFTER_SECONDS must be at least twice AGENT_HEARTBEAT_SECONDS"
+            )
+        return self
 
     @model_validator(mode="after")
     def _check_production_safety(self) -> Self:

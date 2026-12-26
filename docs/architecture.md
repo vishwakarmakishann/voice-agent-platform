@@ -90,6 +90,10 @@ SIP participants are recorded with `channel = sip`.
 - `call_turns`: one row per message, in order (`position`), with `interrupted` and latency
   columns.
 - `call_tool_calls`, `call_errors`: what the agent did and what went wrong.
+- `agent_workers`: running agent workers and their last heartbeat. A worker reports in once
+  LiveKit has registered it; the API starts calls only while one is fresh. Calls record when the
+  agent joined (`agent_joined_at`, from LiveKit's webhook); a call whose room closes before any
+  agent joined ends as failed with the end reason `no_agent`.
 - `call_config_snapshots`: the agent configuration a call ran with (prompt, providers and models
   with fallbacks, turn handling, tools, greeting; never secrets), stored once per distinct
   configuration and organization (`content_hash`); `calls.config_snapshot_id` points to it.

@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import pytest
 from livekit import api as lkapi
+from sqlalchemy import select, update
 
 from tests.conftest import ADMIN_PASSWORD, OTHER_PASSWORD, VIEWER_PASSWORD, AgentRef, login
-from tests.factories import call_config
+from tests.factories import agent_settings, call_config
+from voice_platform.agent.heartbeat import WorkerHeartbeat
 from voice_platform.calls.repository import (
     CallOutcome,
     CallRepository,
@@ -18,10 +23,12 @@ from voice_platform.calls.repository import (
     TurnData,
 )
 from voice_platform.config import ApiSettings
+from voice_platform.db.base import utcnow
 from voice_platform.db.engine import Database
-from voice_platform.db.models import Organization, OrganizationMember, User
+from voice_platform.db.models import AgentWorker, Organization, OrganizationMember, User
 from voice_platform.enums import AnalysisStatus, CallStatus, EndReason, MemberRole, TurnRole
 from voice_platform.storage import LocalStorage, recording_key
+from voice_platform.workers import agent_available, forget_worker, record_heartbeat
 
 
 def _jwt_claims(token: str) -> dict:
@@ -303,6 +310,7 @@ async def test_platform_admin_manages_accounts(
 # -- calls --------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("agent_online")
 async def test_start_call_mints_token_with_explicit_dispatch(
     app_client: httpx.AsyncClient,
     users: dict[str, User],
@@ -519,26 +527,121 @@ async def test_livekit_webhook_records_room_finished(
         )
     ).status_code == 401
 
+    joined = {
+        "event": "participant_joined",
+        "room": {"name": "room-crashed"},
+        "participant": {"identity": "agent-AJ_1", "kind": "AGENT"},
+    }
+    assert (await _send_webhook(app_client, settings, joined)).status_code == 204
+    res = await _send_webhook(app_client, settings, json.loads(body))
+    assert res.status_code == 204
+    async with db.session() as session:
+        stored = await CallRepository(session).get(call_id)
+    # The agent joined and finalizes after the room closes; the webhook must not decide.
+    assert stored is not None
+    assert stored.status is CallStatus.PENDING
+    assert stored.agent_joined_at is not None and stored.room_finished_at is not None
+
+
+async def test_a_call_no_agent_joined_fails_when_its_room_closes(
+    app_client: httpx.AsyncClient,
+    users: dict[str, User],
+    orgs: dict[str, Organization],
+    agents: dict[str, AgentRef],
+    settings: ApiSettings,
+    db: Database,
+) -> None:
+    async with db.session() as session:
+        call = await OrgCallRepository(session, orgs["acme"].id).create_web_call(
+            "room-empty",
+            users["admin"].id,
+            agent_id=agents["acme"].id,
+            agent_version_id=agents["acme"].version_id,
+        )
+    caller = {
+        "event": "participant_joined",
+        "room": {"name": "room-empty"},
+        "participant": {"identity": "web-caller", "kind": "STANDARD"},
+    }
+    await _send_webhook(app_client, settings, caller)
+    finished = {"event": "room_finished", "room": {"name": "room-empty"}}
+    assert (await _send_webhook(app_client, settings, finished)).status_code == 204
+    async with db.session() as session:
+        stored = await CallRepository(session).get(call.id)
+    assert stored is not None and stored.agent_joined_at is None
+    assert stored.status is CallStatus.FAILED and stored.end_reason is EndReason.NO_AGENT
+    assert stored.ended_at is not None
+
+
+async def test_calls_start_only_while_an_agent_is_running(
+    app_client: httpx.AsyncClient,
+    users: dict[str, User],
+    agents: dict[str, AgentRef],
+    settings: ApiSettings,
+    db: Database,
+) -> None:
+    await login(app_client, "admin@example.com", ADMIN_PASSWORD)
+    call = {"agent_id": str(agents["acme"].id)}
+    refused = await app_client.post("/api/calls", json=call)
+    assert refused.status_code == 503 and "not running" in refused.json()["detail"]
+    async with db.session() as session:
+        await record_heartbeat(
+            session, "AW_old", agent_name=settings.agent_name, host="h", started_at=utcnow()
+        )
+        await session.execute(
+            update(AgentWorker).values(last_seen_at=utcnow() - timedelta(minutes=5))
+        )
+    stale = await app_client.post("/api/calls", json=call)
+    assert stale.status_code == 503  # a worker that stopped reporting does not count
+    async with db.session() as session:
+        await record_heartbeat(
+            session, "AW_old", agent_name=settings.agent_name, host="h", started_at=utcnow()
+        )
+    assert (await app_client.post("/api/calls", json=call)).status_code == 201
+    async with db.session() as session:
+        await forget_worker(session, "AW_old")
+    assert (await app_client.post("/api/calls", json=call)).status_code == 503
+
+
+async def _send_webhook(
+    client: httpx.AsyncClient, settings: ApiSettings, event: Mapping[str, object]
+) -> httpx.Response:
+    body = json.dumps(event)
     sha = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
     token = (
         lkapi.AccessToken(settings.livekit_api_key, settings.livekit_api_secret.get_secret_value())
         .with_sha256(sha)
         .to_jwt()
     )
-    res = await app_client.post(
+    return await client.post(
         "/api/webhooks/livekit",
         content=body,
         headers={"authorization": token, "content-type": "application/webhook+json"},
     )
-    assert res.status_code == 204
-    async with db.session() as session:
-        stored = await CallRepository(session).get(call_id)
-    # The agent finalizes after the room closes; the webhook must not decide the status.
-    assert stored is not None
-    assert stored.status is CallStatus.PENDING
-    assert stored.room_finished_at is not None
 
 
 async def test_health(app_client: httpx.AsyncClient) -> None:
     assert (await app_client.get("/healthz")).json() == {"status": "ok"}
     assert (await app_client.get("/readyz")).status_code == 200
+
+
+async def test_the_worker_heartbeat_reports_in_until_it_is_forgotten(
+    settings: ApiSettings, db: Database, clean_db: Database
+) -> None:
+    worker_settings = agent_settings(
+        database_url=settings.database_url.get_secret_value(),
+        agent_name=settings.agent_name,
+        agent_heartbeat_seconds=0.05,
+        agent_stale_after_seconds=1,
+    )
+    heartbeat = WorkerHeartbeat(worker_settings)
+    heartbeat.on_registered("AW_live", None)
+    await asyncio.sleep(0.3)
+    async with db.session() as session:
+        assert await agent_available(session, settings.agent_name, 1)
+    heartbeat.on_registered("AW_reconnected", None)  # LiveKit re-registered the worker
+    await asyncio.sleep(0.3)
+    await heartbeat.forget()
+    async with db.session() as session:
+        ids = set((await session.scalars(select(AgentWorker.id))).all())
+    assert ids == {"AW_live"}  # the current id is removed; the old one goes stale on its own

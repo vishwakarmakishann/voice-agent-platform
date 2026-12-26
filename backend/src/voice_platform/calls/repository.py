@@ -252,6 +252,36 @@ class CallRepository:
         )
         return len(changed)
 
+    async def mark_agent_joined(self, room_name: str) -> int:
+        """Record when the agent joined the call's room. Returns rows changed."""
+        changed = await _update_calls(
+            self.db,
+            update(Call)
+            .where(Call.room_name == room_name, Call.agent_joined_at.is_(None))
+            .values(agent_joined_at=utcnow()),
+        )
+        return len(changed)
+
+    async def fail_without_agent(self, room_name: str) -> int:
+        """End a call whose room closed before any agent joined: no agent will finalize it.
+        Returns rows changed."""
+        changed = await _update_calls(
+            self.db,
+            update(Call)
+            .where(
+                Call.room_name == room_name,
+                Call.status == CallStatus.PENDING,
+                Call.agent_joined_at.is_(None),
+            )
+            .values(
+                status=CallStatus.FAILED,
+                end_reason=EndReason.NO_AGENT,
+                ended_at=utcnow(),
+                analysis_status=AnalysisStatus.SKIPPED,
+            ),
+        )
+        return len(changed)
+
     async def abandon_stale(
         self,
         *,
