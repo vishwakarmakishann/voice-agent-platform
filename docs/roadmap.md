@@ -46,6 +46,9 @@ next. Tick items as they ship.
 ### Product and UX
 - [x] Per-call configuration snapshot: every call records the exact agent configuration it ran with
 - [x] Agents per organization, managed in the dashboard with versions (draft / published), instead of files and env
+- [x] Tool library per organization: HTTP tools with encrypted credentials, a test button,
+      built-in tools listed alongside; agents choose their tools; frozen at publish
+- [ ] MCP servers as a tool source
 - [ ] Version diff view; per-organization provider keys (encrypted)
 - [ ] Call search by transcript text (Postgres full-text)
 - [x] Organizations (multi-tenancy) with per-organization roles; password change and platform-admin password reset

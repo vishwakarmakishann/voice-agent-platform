@@ -20,6 +20,7 @@ from voice_platform.api.routers import (
     health,
     organizations,
     stats,
+    tools,
     users,
     webhooks,
 )
@@ -28,6 +29,7 @@ from voice_platform.db.engine import Database
 from voice_platform.logging_setup import configure_logging
 from voice_platform.providers.catalog import ModelCatalog
 from voice_platform.storage import build_storage
+from voice_platform.tools.secrets import SecretBox
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +57,9 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         app.state.login_limiter = RateLimiter(s.login_attempts_per_minute)
         app.state.call_limiter = RateLimiter(s.call_starts_per_minute)
         provider_client = httpx.AsyncClient(timeout=s.model_catalog_timeout_seconds)
+        # Tool requests set their own timeout per request (each tool has one).
+        app.state.tool_client = httpx.AsyncClient()
+        app.state.secret_box = SecretBox(s.secret_encryption_key)
         app.state.model_catalog = ModelCatalog(
             provider_client, s.key_for, ttl_seconds=s.model_catalog_ttl_seconds
         )
@@ -63,6 +68,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
             yield
         finally:
             await provider_client.aclose()
+            await app.state.tool_client.aclose()
             await app.state.db.dispose()
 
     app = FastAPI(
@@ -107,6 +113,6 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         response.headers["x-request-id"] = request_id
         return response
 
-    for module in (health, auth, organizations, users, agents, calls, stats, webhooks):
+    for module in (health, auth, organizations, users, agents, tools, calls, stats, webhooks):
         app.include_router(module.router)
     return app

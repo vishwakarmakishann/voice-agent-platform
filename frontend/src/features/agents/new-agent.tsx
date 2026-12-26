@@ -21,6 +21,7 @@ function blankDefinition(providers: Providers): AgentDefinition {
     tts: { provider: providers.tts[0], model: "" },
     turn_handling: {},
     tools: [],
+    http_tools: [],
     timezone: null,
     recording_enabled: true,
   };

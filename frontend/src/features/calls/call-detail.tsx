@@ -260,6 +260,8 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
         <Wrench className="size-3.5 text-ink-3" aria-hidden />
         <span className="font-mono">{tool.name}</span>
         {tool.is_error && <Badge tone="bad">failed</Badge>}
+        {tool.http_status != null && <span className="text-ink-3">HTTP {tool.http_status}</span>}
+        {tool.duration_ms != null && <span className="text-ink-3">{formatMs(tool.duration_ms)}</span>}
       </summary>
       <dl className="mt-2 space-y-1 font-mono break-words text-ink-2">
         <dt className="text-ink-4">arguments</dt>

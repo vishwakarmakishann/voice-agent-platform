@@ -21,6 +21,8 @@ COMMON: dict[str, Any] = {
     "livekit_api_secret": "test-livekit-secret-0123456789abcdef",
     "agent_name": "test-agent",
     "storage_local_dir": str(Path(__file__).resolve().parent / ".storage"),
+    # A Fernet key for tests only (tool credentials are encrypted with it).
+    "secret_encryption_key": "uXQjqm_3l_XSjqUXi8M0lV6v1JX2bPcqRtz5wE9Ckhg=",
 }
 
 

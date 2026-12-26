@@ -1,11 +1,12 @@
 "use client";
 
 import { Plus, Trash2 } from "lucide-react";
-import type { ReactNode } from "react";
+import Link from "next/link";
 
-import { Button, cx, inputClass } from "@/components/ui";
-import type { AgentDefinition, LlmSpec, Providers } from "@/lib/api/client";
-import type { AsyncState } from "@/lib/use-async";
+import { Field, Section } from "@/components/form";
+import { Badge, Button, cx, ErrorNotice, inputClass } from "@/components/ui";
+import { type AgentDefinition, api, type BuiltinTool, type LlmSpec, type Providers, unwrap } from "@/lib/api/client";
+import { type AsyncState, useAsync } from "@/lib/use-async";
 
 import { LanguagePicker, type ModelList, ModelPicker, useModelList } from "./model-picker";
 
@@ -17,31 +18,6 @@ function numberOrNull(value: string): number | null {
   if (value.trim() === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
-  return (
-    <fieldset className="space-y-3 border-t border-line px-5 py-5 first:border-t-0">
-      <legend className="sr-only">{title}</legend>
-      <div>
-        <h3 className="text-[15px] font-semibold text-ink">{title}</h3>
-        {description && <p className="text-xs text-ink-3">{description}</p>}
-      </div>
-      {children}
-    </fieldset>
-  );
-}
-
-function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
-  return (
-    <div>
-      <label htmlFor={id} className="mb-1 block text-sm font-medium text-ink-2">
-        {label}
-      </label>
-      {children}
-      {hint && <p className="mt-1 text-xs text-ink-3">{hint}</p>}
-    </div>
-  );
 }
 
 /** Provider choices: those with a key, plus the current one (marked) if its key is missing. */
@@ -323,24 +299,111 @@ function OptionalSelect<T extends string>({
   );
 }
 
+type BuiltinKey = BuiltinTool["key"];
+
+function toggled<T>(list: T[], item: T, on: boolean): T[] {
+  return on ? [...list, item] : list.filter((existing) => existing !== item);
+}
+
+/** The built-in tools and the organization's own tools, as checkboxes. */
+function AgentTools({
+  builtins,
+  httpTools,
+  outdated,
+  readOnly,
+  onBuiltinsChange,
+  onHttpToolsChange,
+}: {
+  builtins: BuiltinKey[];
+  httpTools: string[];
+  outdated: string[];
+  readOnly: boolean;
+  onBuiltinsChange: (next: BuiltinKey[]) => void;
+  onHttpToolsChange: (next: string[]) => void;
+}) {
+  const builtinList = useAsync(async () => unwrap(await api.GET("/api/tools/builtins")), "tools:builtins");
+  // Archived tools are listed too, so a selection that refers to one still shows its name.
+  const orgTools = useAsync(
+    async () => unwrap(await api.GET("/api/tools", { params: { query: { include_archived: true } } })),
+    "tools:all",
+  );
+  const shown = (orgTools.data ?? []).filter((tool) => !tool.archived || httpTools.includes(tool.id));
+  const unknown = orgTools.data ? httpTools.filter((id) => !orgTools.data?.some((tool) => tool.id === id)) : [];
+
+  return (
+    <div className="space-y-2 text-sm">
+      {builtinList.error && <ErrorNotice error={builtinList.error} onRetry={builtinList.reload} />}
+      {orgTools.error && <ErrorNotice error={orgTools.error} onRetry={orgTools.reload} />}
+      {builtinList.data?.map((tool) => (
+        <label key={tool.key} className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            checked={builtins.includes(tool.key)}
+            disabled={readOnly}
+            onChange={(e) => onBuiltinsChange(toggled(builtins, tool.key, e.target.checked))}
+            className="mt-0.5 size-4"
+          />
+          <span>
+            <span className="font-medium text-ink">{tool.title}</span>
+            <span className="block text-xs text-ink-3">{tool.description}</span>
+          </span>
+        </label>
+      ))}
+      {shown.map((tool) => (
+        <label key={tool.id} className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            checked={httpTools.includes(tool.id)}
+            disabled={readOnly}
+            onChange={(e) => onHttpToolsChange(toggled(httpTools, tool.id, e.target.checked))}
+            className="mt-0.5 size-4"
+          />
+          <span>
+            <span className="flex flex-wrap items-center gap-1.5">
+              <Link href={`/tools/${tool.id}`} className="font-mono font-medium text-ink hover:text-accent">
+                {tool.name}
+              </Link>
+              {tool.archived && <Badge tone="bad">Archived: remove it</Badge>}
+              {outdated.includes(tool.id) && !tool.archived && <Badge tone="warn">Changed since publish</Badge>}
+            </span>
+            <span className="block text-xs text-ink-3">{tool.spec.description}</span>
+          </span>
+        </label>
+      ))}
+      {unknown.length > 0 && !readOnly && (
+        <p className="text-xs text-bad">
+          {unknown.length === 1 ? "A selected tool no longer exists." : "Some selected tools no longer exist."}{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => onHttpToolsChange(httpTools.filter((id) => !unknown.includes(id)))}
+          >
+            Remove
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function DefinitionForm({
   value,
   providers,
   readOnly,
+  outdatedTools = [],
   onChange,
 }: {
   value: AgentDefinition;
   providers: Providers;
   readOnly: boolean;
+  /** Tools of the shown published version that changed since it was published. */
+  outdatedTools?: string[];
   /** Not needed when read-only. */
   onChange?: (next: AgentDefinition) => void;
 }) {
   const set = <K extends keyof AgentDefinition>(key: K, next: AgentDefinition[K]) => onChange?.({ ...value, [key]: next });
   const setTurn = <K extends keyof Turn>(key: K, next: Turn[K]) =>
     onChange?.({ ...value, turn_handling: { ...value.turn_handling, [key]: next } });
-  const tools = value.tools ?? [];
-  const toggleTool = (tool: "end_call" | "current_time", on: boolean) =>
-    set("tools", on ? [...tools, tool] : tools.filter((t) => t !== tool));
   const turn = value.turn_handling;
   const cloud = providers.livekit_cloud_inference;
 
@@ -548,35 +611,18 @@ export function DefinitionForm({
         </p>
       </Section>
 
-      <Section title="Tools and recording">
-        <div className="space-y-2 text-sm">
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              checked={tools.includes("end_call")}
-              disabled={readOnly}
-              onChange={(e) => toggleTool("end_call", e.target.checked)}
-              className="mt-0.5 size-4"
-            />
-            <span>
-              <span className="font-medium text-ink">End call</span>
-              <span className="block text-xs text-ink-3">The agent can hang up when the caller is done.</span>
-            </span>
-          </label>
-          <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              checked={tools.includes("current_time")}
-              disabled={readOnly}
-              onChange={(e) => toggleTool("current_time", e.target.checked)}
-              className="mt-0.5 size-4"
-            />
-            <span>
-              <span className="font-medium text-ink">Current time</span>
-              <span className="block text-xs text-ink-3">The agent can tell the date and time (needs a timezone).</span>
-            </span>
-          </label>
-        </div>
+      <Section title="Tools" description="What the agent can do besides talking. Add your own on the Tools page.">
+        <AgentTools
+          builtins={value.tools ?? []}
+          httpTools={value.http_tools ?? []}
+          outdated={outdatedTools}
+          readOnly={readOnly}
+          onBuiltinsChange={(next) => set("tools", next)}
+          onHttpToolsChange={(next) => set("http_tools", next)}
+        />
+      </Section>
+
+      <Section title="Time and recording">
         <Field id="timezone" label="Timezone" hint="An IANA name, e.g. Asia/Kolkata.">
           <input
             id="timezone"

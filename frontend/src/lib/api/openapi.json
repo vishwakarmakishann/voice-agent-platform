@@ -49,6 +49,15 @@
             ],
             "title": "Greeting"
           },
+          "http_tools": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Http Tools",
+            "type": "array"
+          },
           "llm": {
             "items": {
               "$ref": "#/components/schemas/LlmSpec"
@@ -166,6 +175,14 @@
             "title": "Name",
             "type": "string"
           },
+          "outdated_tools": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Outdated Tools",
+            "type": "array"
+          },
           "published": {
             "anyOf": [
               {
@@ -214,7 +231,8 @@
           "has_draft",
           "updated_at",
           "draft",
-          "published"
+          "published",
+          "outdated_tools"
         ],
         "title": "AgentDetail",
         "type": "object"
@@ -442,6 +460,68 @@
         "title": "AnalysisStatus",
         "type": "string"
       },
+      "Authentication": {
+        "additionalProperties": false,
+        "properties": {
+          "header_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Name"
+          },
+          "type": {
+            "default": "none",
+            "enum": [
+              "none",
+              "bearer",
+              "api_key_header",
+              "basic"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "title": "Authentication",
+        "type": "object"
+      },
+      "BuiltinToolOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "function_name": {
+            "title": "Function Name",
+            "type": "string"
+          },
+          "key": {
+            "enum": [
+              "end_call",
+              "current_time"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "function_name",
+          "title",
+          "description"
+        ],
+        "title": "BuiltinToolOut",
+        "type": "object"
+      },
       "CallChannel": {
         "enum": [
           "web",
@@ -470,6 +550,14 @@
               }
             ],
             "title": "Greeting"
+          },
+          "http_tools": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HttpToolConfig"
+            },
+            "title": "Http Tools",
+            "type": "array"
           },
           "livekit_cloud_inference": {
             "anyOf": [
@@ -1411,6 +1499,28 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "Header": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 2000,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "Header",
+        "type": "object"
+      },
       "HealthOut": {
         "properties": {
           "status": {
@@ -1422,6 +1532,135 @@
           "status"
         ],
         "title": "HealthOut",
+        "type": "object"
+      },
+      "HttpToolConfig": {
+        "additionalProperties": false,
+        "description": "An HTTP tool as the call used it (secrets are never part of it).",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/HttpToolSpec"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "revision",
+          "spec"
+        ],
+        "title": "HttpToolConfig",
+        "type": "object"
+      },
+      "HttpToolSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/Authentication",
+            "default": {
+              "type": "none"
+            }
+          },
+          "body": {
+            "default": "none",
+            "enum": [
+              "none",
+              "json"
+            ],
+            "title": "Body",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "filler_message": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filler Message"
+          },
+          "headers": {
+            "items": {
+              "$ref": "#/components/schemas/Header"
+            },
+            "maxItems": 20,
+            "title": "Headers",
+            "type": "array"
+          },
+          "method": {
+            "default": "GET",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/ToolParameter"
+            },
+            "maxItems": 20,
+            "title": "Parameters",
+            "type": "array"
+          },
+          "query": {
+            "items": {
+              "$ref": "#/components/schemas/NameValue"
+            },
+            "maxItems": 20,
+            "title": "Query",
+            "type": "array"
+          },
+          "response": {
+            "$ref": "#/components/schemas/ResponseHandling",
+            "default": {
+              "max_chars": 2000
+            }
+          },
+          "timeout_seconds": {
+            "default": 10,
+            "maximum": 30.0,
+            "minimum": 0.5,
+            "title": "Timeout Seconds",
+            "type": "number"
+          },
+          "url": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "url"
+        ],
+        "title": "HttpToolSpec",
         "type": "object"
       },
       "LatencyStat": {
@@ -1857,6 +2096,28 @@
         "title": "ModelOut",
         "type": "object"
       },
+      "NameValue": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 2000,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "NameValue",
+        "type": "object"
+      },
       "OrganizationCreate": {
         "properties": {
           "name": {
@@ -2059,6 +2320,32 @@
         ],
         "title": "Resolution",
         "type": "string"
+      },
+      "ResponseHandling": {
+        "additionalProperties": false,
+        "properties": {
+          "max_chars": {
+            "default": 2000,
+            "maximum": 20000.0,
+            "minimum": 100.0,
+            "title": "Max Chars",
+            "type": "integer"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          }
+        },
+        "title": "ResponseHandling",
+        "type": "object"
       },
       "RestoreRequest": {
         "description": "Make a published version the draft. `revision`: the current draft's, if there is one.",
@@ -2341,6 +2628,28 @@
             "title": "Created At",
             "type": "string"
           },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -2372,9 +2681,301 @@
           "arguments",
           "output",
           "is_error",
+          "duration_ms",
+          "http_status",
           "created_at"
         ],
         "title": "ToolCallOut",
+        "type": "object"
+      },
+      "ToolCreate": {
+        "properties": {
+          "name": {
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolSecret"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spec": {
+            "$ref": "#/components/schemas/HttpToolSpec"
+          }
+        },
+        "required": [
+          "name",
+          "spec"
+        ],
+        "title": "ToolCreate",
+        "type": "object"
+      },
+      "ToolOut": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "has_secret": {
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/HttpToolSpec"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "spec",
+          "revision",
+          "archived",
+          "has_secret",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ToolOut",
+        "type": "object"
+      },
+      "ToolParameter": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "enum": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enum"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "default": "string",
+            "enum": [
+              "string",
+              "number",
+              "integer",
+              "boolean"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "title": "ToolParameter",
+        "type": "object"
+      },
+      "ToolSecret": {
+        "additionalProperties": false,
+        "description": "Secret values, matching the spec's authentication type. Never part of a spec.",
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "title": "ToolSecret",
+        "type": "object"
+      },
+      "ToolTestOut": {
+        "description": "What happened, and exactly what the model would receive.",
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "output": {
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "output",
+          "http_status",
+          "duration_ms"
+        ],
+        "title": "ToolTestOut",
+        "type": "object"
+      },
+      "ToolTestRequest": {
+        "properties": {
+          "arguments": {
+            "additionalProperties": true,
+            "title": "Arguments",
+            "type": "object"
+          }
+        },
+        "title": "ToolTestRequest",
+        "type": "object"
+      },
+      "ToolUpdate": {
+        "description": "Change the name or spec (a new revision), archive, or replace the credentials.",
+        "properties": {
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolSecret"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HttpToolSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ToolUpdate",
         "type": "object"
       },
       "TtsConfig": {
@@ -4328,6 +4929,266 @@
         "summary": "Get Stats",
         "tags": [
           "stats"
+        ]
+      }
+    },
+    "/api/tools": {
+      "get": {
+        "operationId": "list_tools_api_tools_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ToolOut"
+                  },
+                  "title": "Response List Tools Api Tools Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Tools",
+        "tags": [
+          "tools"
+        ]
+      },
+      "post": {
+        "operationId": "create_tool_api_tools_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Tool",
+        "tags": [
+          "tools"
+        ]
+      }
+    },
+    "/api/tools/builtins": {
+      "get": {
+        "operationId": "list_builtin_tools_api_tools_builtins_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BuiltinToolOut"
+                  },
+                  "title": "Response List Builtin Tools Api Tools Builtins Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Builtin Tools",
+        "tags": [
+          "tools"
+        ]
+      }
+    },
+    "/api/tools/{tool_id}": {
+      "get": {
+        "operationId": "get_tool_api_tools__tool_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Tool",
+        "tags": [
+          "tools"
+        ]
+      },
+      "patch": {
+        "description": "Agents already published keep the version of the tool they froze until republished;\nnew credentials take effect everywhere at once.",
+        "operationId": "update_tool_api_tools__tool_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Tool",
+        "tags": [
+          "tools"
+        ]
+      }
+    },
+    "/api/tools/{tool_id}/test": {
+      "post": {
+        "description": "Run the tool once with `arguments`, exactly as a call would (real request).",
+        "operationId": "test_tool_api_tools__tool_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Tool",
+        "tags": [
+          "tools"
         ]
       }
     },

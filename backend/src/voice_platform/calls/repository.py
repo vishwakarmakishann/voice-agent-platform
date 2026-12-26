@@ -194,7 +194,10 @@ class CallRepository:
         arguments: Any,
         output: str | None,
         is_error: bool,
+        duration_ms: float | None = None,
+        http_status: int | None = None,
     ) -> None:
+        """Record a tool call; `duration_ms` and `http_status` exist for HTTP tools only."""
         self.db.add(
             CallToolCall(
                 call_id=call_id,
@@ -203,6 +206,8 @@ class CallRepository:
                 arguments=arguments,
                 output=output,
                 is_error=is_error,
+                duration_ms=duration_ms,
+                http_status=http_status,
             )
         )
 

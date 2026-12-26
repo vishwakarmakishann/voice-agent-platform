@@ -211,6 +211,45 @@ class AgentVersion(Base):
     published_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+    # Published versions: the HTTP tools they use, frozen at publication ([{id, name, revision,
+    # spec}]). Drafts have none: they use the tools' current definitions.
+    tool_snapshots: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+
+
+class Tool(TimestampMixin, Base):
+    """A tool of an organization that agents can use: an HTTP request the model can make."""
+
+    __tablename__ = "tools"
+    __table_args__ = (
+        # The model calls a tool by name: unique among an organization's active tools.
+        Index(
+            "uq_tools_organization_id_name",
+            "organization_id",
+            "name",
+            unique=True,
+            postgresql_where=text("archived_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    # An HttpToolSpec (tools/spec.py): never contains secret values.
+    spec: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # Incremented when the name or spec changes; agent versions record the revision they froze.
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # Encrypted ToolSecret (tools/secrets.py); never returned by the API.
+    secret_ciphertext: Mapped[str | None] = mapped_column(Text)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # Archived tools cannot be added to agents; published versions that froze them still work.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CallConfigSnapshot(Base):
@@ -362,6 +401,9 @@ class CallToolCall(Base):
     arguments: Mapped[Any] = mapped_column(JSONB)
     output: Mapped[str | None] = mapped_column(Text)
     is_error: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # HTTP tools only: how long the request took and the status it returned.
+    duration_ms: Mapped[float | None] = mapped_column(Float)
+    http_status: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
