@@ -31,10 +31,13 @@ next. Tick items as they ship.
 - [ ] Domain tools for the IVR use case (see the old `IVR_MIGRATION_TRACKER.md`)
 
 ### Production hardening
+- [ ] Recording via LiveKit Egress (official API; survives agent crashes; writes to S3). Parked by
+      decision on 2026-12-26: the agent's built-in recorder stays for now.
 - [ ] S3-compatible recording storage (`STORAGE_BACKEND=s3`) for multi-host deployments
 - [ ] Retention: configurable purge of calls and recordings older than N days
 - [ ] Recording consent / disclosure option
-- [ ] Provider failover with LiveKit `FallbackAdapter` (optional secondary STT/LLM/TTS)
+- [x] LLM failover with LiveKit `FallbackAdapter` (`LLM_FALLBACKS`, optional, off by default)
+- [ ] Same for STT and TTS, if needed
 - [ ] Shared rate-limit store (Postgres) for multi-replica APIs
 - [ ] Error tracking (Sentry, enabled by DSN) and OpenTelemetry traces
 - [ ] Production LiveKit config example with TURN/TLS
@@ -48,6 +51,12 @@ next. Tick items as they ship.
 - [ ] Dark mode
 
 ## Known limitations of v1
+
+- A typed message is added to the conversation only once its reply is about to be spoken
+  (LiveKit's default text input handling). If a newer typed message interrupts a reply that is
+  still being generated (for example with a slow model), the earlier message is dropped from the
+  history. Spoken input is not affected. Fix belongs upstream in LiveKit Agents; working around it
+  would require private SDK APIs.
 
 - Recording storage is a local directory, so the agent and the API must share a disk or volume.
 - Rate limits are per API process.

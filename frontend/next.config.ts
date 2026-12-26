@@ -12,6 +12,8 @@ const nextConfig: NextConfig = {
   // Self-contained server bundle for the Docker image.
   output: "standalone",
   poweredByHeader: false,
+  // Hide the Next.js development overlay button; build and runtime errors still show in dev.
+  devIndicators: false,
   // Tailwind CSS v4 via its Turbopack loader (as set up by create-next-app).
   turbopack: {
     rules: {

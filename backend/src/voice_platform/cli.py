@@ -51,6 +51,26 @@ def _cmd_migrate(args: argparse.Namespace) -> None:
     command.upgrade(config, args.revision)
 
 
+def _read_new_password() -> str:
+    """VP_NEW_USER_PASSWORD for scripts; otherwise prompt (twice) until the password is valid."""
+    from voice_platform.auth.passwords import MIN_PASSWORD_LENGTH
+
+    from_env = os.environ.get("VP_NEW_USER_PASSWORD")
+    if from_env is not None:
+        if len(from_env) < MIN_PASSWORD_LENGTH:
+            sys.exit(f"VP_NEW_USER_PASSWORD must be at least {MIN_PASSWORD_LENGTH} characters")
+        return from_env
+    while True:
+        password = getpass.getpass(f"Password (at least {MIN_PASSWORD_LENGTH} characters): ")
+        if len(password) < MIN_PASSWORD_LENGTH:
+            print(f"Too short ({len(password)} characters). Try again.")
+            continue
+        if getpass.getpass("Repeat password: ") != password:
+            print("Passwords do not match. Try again.")
+            continue
+        return password
+
+
 def _cmd_create_user(args: argparse.Namespace) -> None:
     from sqlalchemy import func, select
 
@@ -60,8 +80,7 @@ def _cmd_create_user(args: argparse.Namespace) -> None:
     from voice_platform.db.models import User
     from voice_platform.enums import UserRole
 
-    password = os.environ.get("VP_NEW_USER_PASSWORD") or getpass.getpass("Password: ")
-    password_hash = hash_password(password)
+    password_hash = hash_password(_read_new_password())
 
     async def _create() -> None:
         db = Database(get_common_settings())

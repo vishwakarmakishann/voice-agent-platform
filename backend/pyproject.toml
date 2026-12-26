@@ -52,7 +52,9 @@ ignore = ["S101", "RUF012"]
 
 [tool.mypy]
 python_version = "3.13"
-packages = ["voice_platform"]
+# Official pydantic plugin: understands BaseSettings (fields filled from the environment).
+plugins = ["pydantic.mypy"]
+files = ["src", "tests", "migrations"]
 mypy_path = "src"
 ignore_missing_imports = true
 check_untyped_defs = true

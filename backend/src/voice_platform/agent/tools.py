@@ -16,7 +16,8 @@ def _current_time_tool(tz: ZoneInfo) -> llm.Tool:
     async def get_current_time() -> str:
         """Get the current local date and time. Use when the user asks for the time, day or date."""
         now = datetime.now(tz)
-        return now.strftime(f"%A %d %B %Y, %H:%M ({tz.key})")
+        # 12-hour clock with AM/PM: models misread 24-hour times when speaking them.
+        return f"{now:%A, %d %B %Y}, {now.hour % 12 or 12}:{now:%M %p} ({tz.key})"
 
     return get_current_time
 

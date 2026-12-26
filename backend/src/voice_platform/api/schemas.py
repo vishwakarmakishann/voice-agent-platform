@@ -81,8 +81,12 @@ class CallSummary(_Out):
     turn_count: int
     error_count: int
     avg_e2e_latency_ms: float | None
+    stt_provider: str | None
+    stt_model: str | None
     llm_provider: str | None
     llm_model: str | None
+    tts_provider: str | None
+    tts_model: str | None
     analysis_status: AnalysisStatus
     summary: str | None
     sentiment: Sentiment | None
@@ -130,10 +134,6 @@ class CallErrorOut(_Out):
 
 class CallDetail(CallSummary):
     room_name: str
-    stt_provider: str | None
-    stt_model: str | None
-    tts_provider: str | None
-    tts_model: str | None
     llm_input_tokens: int | None
     llm_output_tokens: int | None
     tts_characters: int | None

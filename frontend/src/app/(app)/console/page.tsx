@@ -2,8 +2,12 @@ import type { Metadata } from "next";
 
 import { Console } from "@/features/console/console";
 
-export const metadata: Metadata = { title: "Console" };
+export const metadata: Metadata = { title: "Voice Console" };
 
 export default function ConsolePage() {
-  return <Console />;
+  return (
+    <div className="h-full">
+      <Console />
+    </div>
+  );
 }

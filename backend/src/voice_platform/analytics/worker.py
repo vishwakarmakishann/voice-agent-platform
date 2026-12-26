@@ -31,12 +31,8 @@ class AnalyticsWorker:
     def __init__(self, settings: AnalyticsSettings, db: Database) -> None:
         self.settings = settings
         self.db = db
-        self.llm = build_llm(
-            settings.analytics_llm_provider,
-            settings.analytics_llm_model,
-            settings.key_for(settings.analytics_llm_provider),
-            temperature=0,
-        )
+        spec = settings.analytics_llm_spec
+        self.llm = build_llm(spec, settings.key_for(spec.provider))
         self._stopping = asyncio.Event()
 
     def stop(self) -> None:

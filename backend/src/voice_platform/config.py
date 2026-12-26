@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Annotated, Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Local development reads `<repo>/.env`. In containers the file does not exist and values come
@@ -29,6 +29,32 @@ _DEV_LIVEKIT_CREDENTIALS = {("devkey", "secret")}
 SttProvider = Literal["deepgram"]
 LlmProvider = Literal["groq", "google"]
 TtsProvider = Literal["deepgram"]
+ThinkingLevel = Literal["minimal", "low", "medium", "high"]
+
+
+class LlmSpec(BaseModel):
+    """One language model: provider, model and its generation options.
+
+    Thinking options are Gemini features: `thinking_level` for Gemini 3 models, `thinking_budget`
+    (tokens, 0 disables thinking) for Gemini 2.5 models. Unset values use the provider's default.
+    """
+
+    provider: LlmProvider
+    model: str = Field(min_length=1)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    thinking_level: ThinkingLevel | None = None
+    thinking_budget: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _check_thinking(self) -> Self:
+        thinking = self.thinking_level is not None or self.thinking_budget is not None
+        if thinking and self.provider != "google":
+            raise ValueError(
+                f"Thinking options are only supported for Gemini, not '{self.provider}'"
+            )
+        if self.thinking_level is not None and self.thinking_budget is not None:
+            raise ValueError("Set either a thinking level or a thinking budget, not both")
+        return self
 
 
 def _from_repo_root(value: object) -> object:
@@ -148,6 +174,13 @@ class AgentSettings(_SettingsWithProviderKeys):
     llm_provider: LlmProvider
     llm_model: str = Field(min_length=1)
     llm_temperature: float | None = Field(default=None, ge=0, le=2)
+    llm_thinking_level: ThinkingLevel | None = None
+    llm_thinking_budget: int | None = Field(default=None, ge=0)
+    # Tried in order when the primary model errors or times out (LiveKit FallbackAdapter).
+    # JSON list of objects with the LlmSpec fields.
+    llm_fallbacks: list[LlmSpec] = Field(default_factory=list)
+    # Per-model attempt timeout for the fallback chain. Unset: the SDK default.
+    llm_attempt_timeout_seconds: float | None = Field(default=None, gt=0)
 
     tts_provider: TtsProvider
     tts_model: str = Field(min_length=1)
@@ -169,14 +202,38 @@ class AgentSettings(_SettingsWithProviderKeys):
 
     recording_enabled: bool = True
     agent_metrics_port: int | None = Field(default=None, ge=1, le=65535)
+    # Job processes kept started and ready, so a new call does not wait for one to spawn.
+    # Unset: LiveKit's default (0 in `dev` mode, up to 4 in `start` mode).
+    agent_idle_processes: int | None = Field(default=None, ge=0)
     call_finalize_timeout_seconds: float = Field(default=60, gt=0)
 
     _split_tools = field_validator("agent_tools", mode="before")(_split_csv)
     _resolve_prompt = field_validator("agent_prompt_file", mode="before")(_from_repo_root)
 
+    @property
+    def llm_spec(self) -> LlmSpec:
+        return LlmSpec(
+            provider=self.llm_provider,
+            model=self.llm_model,
+            temperature=self.llm_temperature,
+            thinking_level=self.llm_thinking_level,
+            thinking_budget=self.llm_thinking_budget,
+        )
+
+    @property
+    def llm_chain(self) -> list[LlmSpec]:
+        """The primary model followed by its fallbacks."""
+        return [self.llm_spec, *self.llm_fallbacks]
+
     @model_validator(mode="after")
     def _check_agent(self) -> Self:
-        for provider in {self.stt_provider, self.llm_provider, self.tts_provider}:
+        _ = self.llm_spec  # validates the primary model's options
+        providers = {
+            self.stt_provider,
+            self.tts_provider,
+            *(spec.provider for spec in self.llm_chain),
+        }
+        for provider in providers:
             self.key_for(provider)
         if not self.agent_prompt_file.is_file():
             raise ValueError(f"AGENT_PROMPT_FILE does not exist: {self.agent_prompt_file}")
@@ -195,6 +252,8 @@ class AnalyticsSettings(_SettingsWithProviderKeys):
 
     analytics_llm_provider: LlmProvider
     analytics_llm_model: str = Field(min_length=1)
+    analytics_llm_thinking_level: ThinkingLevel | None = None
+    analytics_llm_thinking_budget: int | None = Field(default=None, ge=0)
     analytics_poll_interval_seconds: float = Field(default=5, gt=0)
     analytics_batch_size: int = Field(default=5, ge=1)
     analytics_max_attempts: int = Field(default=3, ge=1)
@@ -203,27 +262,38 @@ class AnalyticsSettings(_SettingsWithProviderKeys):
     call_pending_timeout_minutes: int = Field(default=15, ge=1)
     call_max_duration_minutes: int = Field(default=120, ge=1)
 
+    @property
+    def analytics_llm_spec(self) -> LlmSpec:
+        # Temperature 0: analysis should be as deterministic as the model allows.
+        return LlmSpec(
+            provider=self.analytics_llm_provider,
+            model=self.analytics_llm_model,
+            temperature=0,
+            thinking_level=self.analytics_llm_thinking_level,
+            thinking_budget=self.analytics_llm_thinking_budget,
+        )
+
     @model_validator(mode="after")
     def _check_keys(self) -> Self:
-        self.key_for(self.analytics_llm_provider)
+        self.key_for(self.analytics_llm_spec.provider)
         return self
 
 
 @lru_cache
 def get_common_settings() -> CommonSettings:
-    return CommonSettings()  # type: ignore[call-arg]
+    return CommonSettings()
 
 
 @lru_cache
 def get_api_settings() -> ApiSettings:
-    return ApiSettings()  # type: ignore[call-arg]
+    return ApiSettings()
 
 
 @lru_cache
 def get_agent_settings() -> AgentSettings:
-    return AgentSettings()  # type: ignore[call-arg]
+    return AgentSettings()
 
 
 @lru_cache
 def get_analytics_settings() -> AnalyticsSettings:
-    return AnalyticsSettings()  # type: ignore[call-arg]
+    return AnalyticsSettings()

@@ -70,6 +70,7 @@ async def list_calls(
     q: Annotated[str | None, Query(max_length=200)] = None,
     created_from: datetime | None = None,
     created_to: datetime | None = None,
+    has_errors: bool = False,
     deleted: DeletedFilter = "exclude",
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
@@ -80,6 +81,7 @@ async def list_calls(
         query=q.strip() if q and q.strip() else None,
         created_from=created_from,
         created_to=created_to,
+        has_errors=has_errors,
         deleted=deleted,
     )
     try:

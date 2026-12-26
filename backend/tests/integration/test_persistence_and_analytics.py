@@ -81,7 +81,7 @@ async def test_writer_applies_writes_in_order_and_drains(clean_db: Database) -> 
 
 async def test_writer_survives_a_failing_write(clean_db: Database) -> None:
     call_id = uuid.uuid4()
-    writer = CallWriter(clean_db, call_id)
+    writer = CallWriter(clean_db, call_id, retry_delays=())
 
     async def broken(repo: CallRepository) -> None:
         raise RuntimeError("boom")
@@ -91,16 +91,9 @@ async def test_writer_survives_a_failing_write(clean_db: Database) -> None:
             call_id, room_name="r", channel=CallChannel.WEB, participant_identity=None, models={}
         )
 
-    import voice_platform.agent.persistence as persistence
-
-    original = persistence._RETRY_DELAYS
-    persistence._RETRY_DELAYS = (0.0,)
-    try:
-        writer.submit("broken", broken)
-        writer.submit("start", start)
-        assert await writer.aclose(flush_timeout=10)
-    finally:
-        persistence._RETRY_DELAYS = original
+    writer.submit("broken", broken)
+    writer.submit("start", start)
+    assert await writer.aclose(flush_timeout=10)
     assert (await _get(clean_db, call_id)).status is CallStatus.IN_PROGRESS
 
 
@@ -109,7 +102,7 @@ async def _finished_call(
 ) -> uuid.UUID:
     async with db.session() as session:
         repo = CallRepository(session)
-        call = await repo.create_web_call(f"room-{uuid.uuid4()}", None)  # type: ignore[arg-type]
+        call = await repo.create_web_call(f"room-{uuid.uuid4()}", None)
         call_id = call.id
         await repo.add_turn(call_id, TurnData(1, TurnRole.USER, "Can you help?"))
         await repo.finalize(
@@ -189,8 +182,8 @@ async def test_housekeeping_abandons_stale_calls(
 ) -> None:
     async with clean_db.session() as session:
         repo = CallRepository(session)
-        stale = (await repo.create_web_call("never-joined", None)).id  # type: ignore[arg-type]
-        fresh = (await repo.create_web_call("just-created", None)).id  # type: ignore[arg-type]
+        stale = (await repo.create_web_call("never-joined", None)).id
+        fresh = (await repo.create_web_call("just-created", None)).id
         await session.execute(
             update(Call)
             .where(Call.id == stale)

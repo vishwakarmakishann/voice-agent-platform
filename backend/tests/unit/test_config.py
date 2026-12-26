@@ -71,3 +71,35 @@ def test_agent_rejects_missing_prompt_file() -> None:
 def test_analytics_requires_its_llm_key() -> None:
     with pytest.raises(ValidationError, match="GOOGLE_API_KEY"):
         analytics_settings(analytics_llm_provider="google")
+
+
+def test_llm_thinking_options_are_gemini_only_and_exclusive() -> None:
+    with pytest.raises(ValidationError, match="only supported for Gemini"):
+        agent_settings(llm_thinking_level="minimal")  # provider is groq
+    with pytest.raises(ValidationError, match="not both"):
+        agent_settings(
+            llm_provider="google",
+            google_api_key="g",
+            llm_thinking_level="low",
+            llm_thinking_budget=0,
+        )
+    s = agent_settings(llm_provider="google", google_api_key="g", llm_thinking_level="minimal")
+    assert s.llm_spec.thinking_level == "minimal"
+
+
+def test_llm_fallbacks_parse_from_json_and_require_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Read from the environment exactly as in production (.env values are JSON-decoded there).
+    chain = '[{"provider": "google", "model": "gemini-2.5-flash", "thinking_budget": 0}]'
+    monkeypatch.setenv("LLM_FALLBACKS", chain)
+    with pytest.raises(ValidationError, match="GOOGLE_API_KEY"):
+        agent_settings()
+    s = agent_settings(google_api_key="g")
+    assert [(spec.provider, spec.model) for spec in s.llm_chain] == [
+        ("groq", "test-model"),
+        ("google", "gemini-2.5-flash"),
+    ]
+    monkeypatch.setenv(
+        "LLM_FALLBACKS", '[{"provider": "groq", "model": "m", "thinking_level": "low"}]'
+    )
+    with pytest.raises(ValidationError, match="only supported for Gemini"):
+        agent_settings()

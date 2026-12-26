@@ -2,4 +2,4 @@ livekit: scripts/with-env.sh scripts/run-livekit.sh
 api: uv run --project backend voice-platform api
 agent: uv run --project backend voice-platform agent dev
 analytics: uv run --project backend voice-platform analytics
-web: scripts/with-env.sh npm --prefix frontend run dev
+web: scripts/with-env.sh scripts/run-web.sh

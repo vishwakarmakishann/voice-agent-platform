@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from typing import Any
 
 from livekit.agents import AgentServer, JobContext, JobProcess, cli
 
@@ -20,15 +21,23 @@ from voice_platform.storage import build_storage
 
 logger = logging.getLogger(__name__)
 
+# The agent's own code and the database driver used by the call writer (LiveKit reported the
+# driver as a blocking import during calls).
+_PRELOAD_MODULES = ["voice_platform.agent.call", "asyncpg"]
+
 # One controller per running job, keyed by job id, so the end-of-session hook can find it.
 _controllers: dict[str, CallController] = {}
 
 
 def prewarm(proc: JobProcess) -> None:
-    """Runs once per job process before it accepts a job. Load heavy models here only."""
+    """Runs once per job process before it accepts a job: load heavy things here, not in a call."""
+    import anyio
     from livekit.plugins import silero
 
     proc.userdata["vad"] = silero.VAD.load()
+    # anyio (used by the providers' HTTP clients) loads its asyncio backend on first use. Using
+    # it once here moves that import out of the call, where it would block the event loop.
+    anyio.run(anyio.sleep, 0)
 
 
 async def entrypoint(ctx: JobContext) -> None:
@@ -48,13 +57,19 @@ async def on_session_end(ctx: JobContext) -> None:
 def run(argv: list[str]) -> None:
     """Run the LiveKit worker CLI (`dev`, `start`, ...). Settings are validated first."""
     settings = get_agent_settings()
+    options: dict[str, Any] = {}
+    if settings.agent_idle_processes is not None:
+        options["num_idle_processes"] = settings.agent_idle_processes
     server = AgentServer(
         setup_fnc=prewarm,
         ws_url=settings.livekit_url,
         api_key=settings.livekit_api_key,
         api_secret=settings.livekit_api_secret.get_secret_value(),
-        preload_modules=plugin_modules(settings),
+        # Imported once in the parent so job processes start with everything already loaded
+        # (otherwise these imports block the event loop just as a call's audio starts).
+        preload_modules=[*plugin_modules(settings), *_PRELOAD_MODULES],
         prometheus_port=settings.agent_metrics_port,
+        **options,
     )
     # Explicit dispatch: the agent only joins rooms that request it by name (see api/routers/calls).
     server.rtc_session(entrypoint, agent_name=settings.agent_name, on_session_end=on_session_end)

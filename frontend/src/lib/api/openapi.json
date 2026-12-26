@@ -362,8 +362,12 @@
           "turn_count",
           "error_count",
           "avg_e2e_latency_ms",
+          "stt_provider",
+          "stt_model",
           "llm_provider",
           "llm_model",
+          "tts_provider",
+          "tts_model",
           "analysis_status",
           "summary",
           "sentiment",
@@ -372,10 +376,6 @@
           "has_recording",
           "deleted_at",
           "room_name",
-          "stt_provider",
-          "stt_model",
-          "tts_provider",
-          "tts_model",
           "llm_input_tokens",
           "llm_output_tokens",
           "tts_characters",
@@ -624,6 +624,28 @@
           "status": {
             "$ref": "#/components/schemas/CallStatus"
           },
+          "stt_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Model"
+          },
+          "stt_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Provider"
+          },
           "summary": {
             "anyOf": [
               {
@@ -634,6 +656,28 @@
               }
             ],
             "title": "Summary"
+          },
+          "tts_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Model"
+          },
+          "tts_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Provider"
           },
           "turn_count": {
             "title": "Turn Count",
@@ -653,8 +697,12 @@
           "turn_count",
           "error_count",
           "avg_e2e_latency_ms",
+          "stt_provider",
+          "stt_model",
           "llm_provider",
           "llm_model",
+          "tts_provider",
+          "tts_model",
           "analysis_status",
           "summary",
           "sentiment",
@@ -1106,7 +1154,7 @@
           },
           "password": {
             "maxLength": 1000,
-            "minLength": 12,
+            "minLength": 8,
             "title": "Password",
             "type": "string"
           },
@@ -1218,7 +1266,7 @@
             "anyOf": [
               {
                 "maxLength": 1000,
-                "minLength": 12,
+                "minLength": 8,
                 "type": "string"
               },
               {
@@ -1450,6 +1498,16 @@
                 }
               ],
               "title": "Created To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "has_errors",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Has Errors",
+              "type": "boolean"
             }
           },
           {

@@ -9,7 +9,7 @@ _hasher = PasswordHasher()
 # Verified against when the email is unknown, so response time does not reveal which emails exist.
 _DUMMY_HASH = _hasher.hash("not-a-real-password")
 
-MIN_PASSWORD_LENGTH = 12
+MIN_PASSWORD_LENGTH = 8
 
 
 def hash_password(password: str) -> str:

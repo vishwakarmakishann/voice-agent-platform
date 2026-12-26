@@ -8,7 +8,7 @@ import { api, unwrap, type User } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
-const MIN_PASSWORD_LENGTH = 12;
+const MIN_PASSWORD_LENGTH = 8;
 
 export function UserAdmin() {
   const { user: me, isAdmin } = useAuth();
@@ -31,7 +31,7 @@ export function UserAdmin() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Users" description="People who can sign in to this dashboard." />
+      <PageHeader eyebrow="Admin" title="Users" description="People who can sign in to this dashboard." />
       {error && (
         <div className="mb-4">
           <ErrorNotice error={error} />
@@ -46,7 +46,7 @@ export function UserAdmin() {
             </div>
           ) : (
             <table className="w-full text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
+              <thead className="border-b border-line bg-subtle text-left text-xs text-ink-3">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">User</th>
                   <th className="px-4 py-2.5 font-medium">Role</th>
@@ -54,14 +54,14 @@ export function UserAdmin() {
                   <th className="px-4 py-2.5 font-medium">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-line">
                 {users.data?.map((user) => {
                   const self = user.id === me.id;
                   return (
                     <tr key={user.id}>
                       <td className="px-4 py-3">
-                        <p className="font-medium text-slate-900">{user.display_name ?? user.email}</p>
-                        <p className="text-xs text-slate-500">{user.email}</p>
+                        <p className="font-medium text-ink">{user.display_name ?? user.email}</p>
+                        {user.display_name && <p className="text-xs text-ink-3">{user.email}</p>}
                       </td>
                       <td className="px-4 py-3">
                         <label htmlFor={`role-${user.id}`} className="sr-only">
@@ -78,11 +78,11 @@ export function UserAdmin() {
                           <option value="admin">Admin</option>
                         </select>
                       </td>
-                      <td className="px-4 py-3 text-slate-600">{formatDateTime(user.last_login_at)}</td>
+                      <td className="px-4 py-3 text-ink-2">{formatDateTime(user.last_login_at)}</td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
-                          <Badge tone={user.is_active ? "green" : "neutral"}>
-                            {user.is_active ? "active" : "disabled"}
+                          <Badge tone={user.is_active ? "good" : "neutral"}>
+                            {user.is_active ? "Active" : "Disabled"}
                           </Badge>
                           {!self && (
                             <Button
@@ -143,15 +143,15 @@ function CreateUser({ onCreated }: { onCreated: () => void }) {
       <CardHeader title="Add a user" />
       <form onSubmit={onSubmit} className="space-y-3 px-5 py-4">
         <div>
-          <label htmlFor="new-email" className="mb-1 block text-sm font-medium text-slate-700">Email</label>
+          <label htmlFor="new-email" className="mb-1 block text-sm font-medium text-ink-2">Email</label>
           <input id="new-email" name="email" type="email" required className={inputClass} />
         </div>
         <div>
-          <label htmlFor="new-name" className="mb-1 block text-sm font-medium text-slate-700">Name (optional)</label>
+          <label htmlFor="new-name" className="mb-1 block text-sm font-medium text-ink-2">Name (optional)</label>
           <input id="new-name" name="display_name" className={inputClass} />
         </div>
         <div>
-          <label htmlFor="new-password" className="mb-1 block text-sm font-medium text-slate-700">
+          <label htmlFor="new-password" className="mb-1 block text-sm font-medium text-ink-2">
             Initial password
           </label>
           <input
@@ -163,16 +163,16 @@ function CreateUser({ onCreated }: { onCreated: () => void }) {
             autoComplete="new-password"
             className={inputClass}
           />
-          <p className="mt-1 text-xs text-slate-500">At least {MIN_PASSWORD_LENGTH} characters.</p>
+          <p className="mt-1 text-xs text-ink-3">At least {MIN_PASSWORD_LENGTH} characters.</p>
         </div>
         <div>
-          <label htmlFor="new-role" className="mb-1 block text-sm font-medium text-slate-700">Role</label>
+          <label htmlFor="new-role" className="mb-1 block text-sm font-medium text-ink-2">Role</label>
           <select id="new-role" name="role" defaultValue="viewer" className={inputClass}>
             <option value="viewer">Viewer: can view calls and analytics</option>
             <option value="admin">Admin: can also delete calls and manage users</option>
           </select>
         </div>
-        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        {error && <p role="alert" className="text-sm text-bad">{error}</p>}
         <Button type="submit" disabled={saving} className="w-full">
           {saving ? "Adding…" : "Add user"}
         </Button>

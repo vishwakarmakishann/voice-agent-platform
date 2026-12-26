@@ -32,7 +32,9 @@ Production checklist:
 
 - **web, api, analytics**: stateless; add replicas. The rate limiter is per API process, so with N
   API replicas the effective limits are N times higher (see the roadmap).
-- **agent**: each call is a child process. LiveKit stops sending jobs to a worker above its load
+- **agent**: each call is a child process. `AGENT_IDLE_PROCESSES` keeps that many started and
+  ready (with the voice-activity model loaded), so a new call does not wait for a process to spawn;
+  each one costs memory. LiveKit stops sending jobs to a worker above its load
   threshold, so add workers or hosts as calls grow. Each call process holds at most two database
   connections.
 - **Database connections**: roughly `(api + analytics replicas) × (DB_POOL_SIZE + DB_MAX_OVERFLOW)`

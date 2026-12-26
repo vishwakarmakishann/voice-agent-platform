@@ -4,6 +4,7 @@ import json
 import uuid
 from typing import Any
 
+import pytest
 from livekit.agents.voice.events import CloseReason
 
 from tests.factories import agent_settings
@@ -58,3 +59,34 @@ def test_providers_registry_builds_pipeline() -> None:
     pipeline = build_pipeline(settings)
     assert (pipeline.llm_ref.provider, pipeline.llm_ref.model) == ("groq", "test-model")
     assert plugin_modules(settings) == ["livekit.plugins.deepgram", "livekit.plugins.groq"]
+
+
+def test_fallback_chain_uses_livekit_fallback_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
+    from livekit.agents import llm
+
+    from voice_platform.providers import build_pipeline, plugin_modules
+
+    monkeypatch.setenv(
+        "LLM_FALLBACKS",
+        '[{"provider": "google", "model": "gemini-2.5-flash", "thinking_budget": 0}]',
+    )
+    settings = agent_settings(google_api_key="g")
+    pipeline = build_pipeline(settings)
+    assert isinstance(pipeline.llm, llm.FallbackAdapter)
+    assert (
+        pipeline.llm_ref.model == "test-model"
+    )  # the primary; the answering model is recorded later
+    assert "livekit.plugins.google" in plugin_modules(settings)
+
+
+def test_current_time_tool_speaks_a_12_hour_clock() -> None:
+    import re
+
+    from voice_platform.agent.tools import build_tools
+
+    settings = agent_settings(agent_tools="current_time", agent_timezone="Asia/Kolkata")
+    (tool,) = build_tools(settings)
+    import asyncio
+
+    text = asyncio.run(tool())  # type: ignore[operator]
+    assert re.search(r", (1[0-2]|[1-9]):[0-5]\d (AM|PM) \(Asia/Kolkata\)$", text), text

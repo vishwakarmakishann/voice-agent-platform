@@ -34,7 +34,7 @@ agent: ## Run only the agent worker (auto-reload)
 analytics: ## Run only the analytics worker
 	$(UV) voice-platform analytics
 web: ## Run only the web app
-	scripts/with-env.sh npm --prefix frontend run dev
+	scripts/with-env.sh scripts/run-web.sh
 
 user: ## Create a dashboard admin: make user EMAIL=you@example.com
 	$(UV) voice-platform create-user --role admin --email $(EMAIL)

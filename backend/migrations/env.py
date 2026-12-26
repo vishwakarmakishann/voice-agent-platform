@@ -6,17 +6,18 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
+from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from voice_platform.config import get_common_settings
-from voice_platform.db import models  # noqa: F401  (registers tables on Base.metadata)
-from voice_platform.db.base import Base
+from voice_platform.db import models
 
 config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-target_metadata = Base.metadata
+# Importing the models module registers every table on the shared metadata.
+target_metadata = models.Base.metadata
 
 
 def _url() -> str:
@@ -29,7 +30,7 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
-def _run(connection) -> None:  # type: ignore[no-untyped-def]
+def _run(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
     with context.begin_transaction():
         context.run_migrations()

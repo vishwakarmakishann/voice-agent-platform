@@ -58,5 +58,10 @@ async def revoke_user_sessions(db: AsyncSession, user_id: object) -> None:
 
 
 async def purge_expired_sessions(db: AsyncSession) -> int:
-    result = await db.execute(delete(UserSession).where(UserSession.expires_at <= utcnow()))
-    return result.rowcount or 0  # type: ignore[attr-defined]
+    """Delete expired sessions and return how many were removed."""
+    removed = await db.scalars(
+        delete(UserSession)
+        .where(UserSession.expires_at <= utcnow())
+        .returning(UserSession.token_hash)
+    )
+    return len(removed.all())

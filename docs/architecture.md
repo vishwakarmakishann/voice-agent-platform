@@ -47,9 +47,10 @@ backend/src/voice_platform/
    with LiveKit's built-in recorder, and listens to session events. Turns (with LiveKit's
    per-message latency metrics), tool calls and errors are queued to `CallWriter`, which applies
    them **in order**, each in its own transaction, without ever blocking the audio path.
-   Transcripts reach the browser through LiveKit's built-in `lk.transcription` stream; typed
-   messages go to the agent on `lk.chat`. Only tool calls and errors use a custom topic
-   ([protocol.md](protocol.md)).
+   Speech in progress reaches the browser through LiveKit's built-in `lk.transcription` stream and
+   typed messages go to the agent on `lk.chat`. Finished turns (the exact stored record, with
+   timestamps and latency), tool calls and errors are published on the custom `app.events` topic
+   ([protocol.md](protocol.md)), so the console shows exactly what is stored.
 4. **End.** The caller hangs up, or the model calls the built-in `end_call` tool (which says
    goodbye, waits for the audio to finish, and deletes the room). LiveKit then runs the
    `on_session_end` hook, which has a 5-minute budget, after the session and recorder have closed.
@@ -100,5 +101,6 @@ Enumerations are `VARCHAR` with `CHECK` constraints. All timestamps are `timesta
 | One Python package for api, agent and analytics | No duplicated models or queries, and no internal service contract to version. |
 | Postgres as the analytics queue | Retries, backoff and multi-worker safety without adding Redis or Celery. |
 | LiveKit built-ins over custom code | Built-in transcription and chat streams, the recorder, `EndCallTool`, explicit dispatch and per-message metrics: less code, maintained upstream. The SDK is pinned to `>=1.9.7,<1.10` because the recorder's file location is read from the session directory. |
+| The language model is configuration, not code | `LLM_PROVIDER`/`LLM_MODEL` (plus optional Gemini thinking options and an ordered `LLM_FALLBACKS` chain via LiveKit's `FallbackAdapter`). The pipeline is tuned independently of the model; provider errors are surfaced, and the model that actually answered is recorded per call. |
 | Settings validated at startup | A missing key or unknown provider stops the process at boot, not in the middle of a call. |
 | Typed frontend client generated from OpenAPI | The backend is the single source of truth; CI fails if the generated schema is stale. |

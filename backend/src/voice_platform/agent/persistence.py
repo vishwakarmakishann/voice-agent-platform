@@ -19,13 +19,20 @@ logger = logging.getLogger(__name__)
 
 WriteOp = Callable[[CallRepository], Awaitable[None]]
 
-_RETRY_DELAYS = (0.5, 2.0)  # transient DB errors: retry twice, then give up and log
+# Transient database errors: retry after these delays (seconds), then give up and log.
+DEFAULT_RETRY_DELAYS: tuple[float, ...] = (0.5, 2.0)
 
 
 class CallWriter:
-    def __init__(self, db: Database, call_id: uuid.UUID) -> None:
+    def __init__(
+        self,
+        db: Database,
+        call_id: uuid.UUID,
+        retry_delays: tuple[float, ...] = DEFAULT_RETRY_DELAYS,
+    ) -> None:
         self._db = db
         self.call_id = call_id
+        self._retry_delays = retry_delays
         self._queue: asyncio.Queue[tuple[str, WriteOp] | None] = asyncio.Queue()
         self._closed = False
         self._task = asyncio.create_task(self._run(), name=f"call-writer-{call_id}")
@@ -42,7 +49,7 @@ class CallWriter:
             await self._apply(description, op)
 
     async def _apply(self, description: str, op: WriteOp) -> None:
-        for attempt, delay in enumerate((*_RETRY_DELAYS, None), start=1):
+        for attempt, delay in enumerate((*self._retry_delays, None), start=1):
             try:
                 async with self._db.session() as session:
                     await op(CallRepository(session))

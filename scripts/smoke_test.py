@@ -55,7 +55,8 @@ class Room:
         if packet.topic == "app.events":
             event = json.loads(packet.data)
             self.events.append(event)
-            print(f"  event: {event['type']} {event.get('name', event.get('source', ''))}")
+            if event["type"] != "turn":
+                print(f"  event: {event['type']} {event.get('name', event.get('source', ''))}")
 
     async def wait_for_agent_text(self, wait_seconds: float) -> str:
         self._new_text.clear()
@@ -105,6 +106,11 @@ async def main(api: str, origin: str) -> None:
         await room.say("Great, that's all I needed. Goodbye!")
         await asyncio.wait_for(room.disconnected.wait(), timeout=40)
         check(True, "agent ended the call and the room closed")
+        turns = [e for e in room.events if e["type"] == "turn"]
+        check(
+            len(turns) >= 4 and all(isinstance(t.get("committed_at_ms"), int) for t in turns),
+            f"finished turns published live ({len(turns)})",
+        )
 
         print("3. Check what was stored")
 

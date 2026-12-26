@@ -10,6 +10,7 @@ Lifecycle:
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import time
@@ -171,6 +172,8 @@ class CallController:
         )
         logger.info("Call started", extra={"room": room_name, "channel": channel.value})
         if self.settings.agent_greeting:
+            # Interruptible like any speech: if the caller talks first, the agent listens instead
+            # of talking over them, and LiveKit resumes speech after false interruptions (noise).
             session.say(self.settings.agent_greeting)
 
     def _turn_handling_kwargs(self) -> dict[str, Any]:
@@ -215,10 +218,11 @@ class CallController:
         role = TurnRole.USER if item.role == "user" else TurnRole.ASSISTANT
         self._has_user_turn |= role is TurnRole.USER
         metrics = item.metrics or {}
+        # Transcript time = when the speaker started speaking (LiveKit measures it per message);
+        # the message's creation time is only a fallback for turns without speech, e.g. typed text.
+        spoken_at = metrics.get("started_speaking_at", item.created_at)
         offset = (
-            int((item.created_at - self._started_wall) * 1000)
-            if self._started_wall is not None
-            else None
+            int((spoken_at - self._started_wall) * 1000) if self._started_wall is not None else None
         )
         turn = TurnData(
             position=self._position,
@@ -237,6 +241,15 @@ class CallController:
             await repo.add_turn(self.call_id, turn)
 
         self.writer.submit(f"turn {turn.position}", write)
+        if self._events:
+            # The console shows finished turns from this event (the same record that is stored)
+            # and LiveKit's transcription stream only for speech still in progress. The worker
+            # publishes those transcription streams too, so `committed_at_ms` (this process's
+            # clock) is directly comparable with their timestamps: a segment last updated before
+            # this moment is covered by this turn.
+            self._events.publish(
+                "turn", **dataclasses.asdict(turn), committed_at_ms=int(time.time() * 1000)
+            )
 
     def _on_tools_executed(self, event: FunctionToolsExecutedEvent) -> None:
         for call, output in zip(event.function_calls, event.function_call_outputs, strict=False):
@@ -269,7 +282,12 @@ class CallController:
             self.writer.submit(f"tool {name}", write)
             if self._events:
                 self._events.publish(
-                    "tool_call", name=name, arguments=arguments, output=result, is_error=is_error
+                    "tool_call",
+                    after_position=position,
+                    name=name,
+                    arguments=arguments,
+                    output=result,
+                    is_error=is_error,
                 )
 
     def _on_error(self, event: ErrorEvent) -> None:
@@ -292,7 +310,13 @@ class CallController:
 
         self.writer.submit(f"error from {source}", write)
         if self._events:
-            self._events.publish("error", source=source, message=message, recoverable=recoverable)
+            self._events.publish(
+                "error",
+                after_position=self._position,
+                source=source,
+                message=message,
+                recoverable=recoverable,
+            )
 
     # --------------------------------------------------------------- finalize
 
@@ -347,10 +371,12 @@ class CallController:
             return
         llm_in = llm_out = tts_chars = 0
         stt_seconds = 0.0
+        llm_used: dict[tuple[str, str], None] = {}  # insertion-ordered set
         for usage in self.session.usage.model_usage:
             if isinstance(usage, LLMModelUsage):
                 llm_in += usage.input_tokens
                 llm_out += usage.output_tokens
+                llm_used[(usage.provider, usage.model)] = None
             elif isinstance(usage, TTSModelUsage):
                 tts_chars += usage.characters_count
             elif isinstance(usage, STTModelUsage):
@@ -359,6 +385,10 @@ class CallController:
         outcome.llm_output_tokens = llm_out
         outcome.tts_characters = tts_chars
         outcome.stt_audio_seconds = round(stt_seconds, 2)
+        if llm_used:
+            # More than one entry means a fallback model answered part of the call.
+            outcome.llm_provider = ", ".join(dict.fromkeys(provider for provider, _ in llm_used))
+            outcome.llm_model = ", ".join(model for _, model in llm_used)
 
     async def _store_recording(self, outcome: CallOutcome) -> None:
         if not self.settings.recording_enabled:

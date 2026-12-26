@@ -46,10 +46,11 @@ export function Analytics() {
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
+        eyebrow="Monitor"
         title="Analytics"
         description="Volume, outcomes and latency for calls started in the selected period."
         actions={
-          <div role="group" aria-label="Time range" className="inline-flex rounded-md ring-1 ring-slate-300">
+          <div role="group" aria-label="Time range" className="inline-flex rounded-md border border-line-strong">
             {RANGES.map((value) => (
               <button
                 key={value}
@@ -58,7 +59,7 @@ export function Analytics() {
                 onClick={() => setDays(value)}
                 className={cx(
                   "px-3 py-1.5 text-sm font-medium first:rounded-l-md last:rounded-r-md",
-                  days === value ? "bg-slate-900 text-white" : "bg-white text-slate-600 hover:bg-slate-50",
+                  days === value ? "bg-ink text-white" : "bg-white text-ink-2 hover:bg-hover",
                 )}
               >
                 {value} days
@@ -108,7 +109,7 @@ function Dashboard({ stats, from, to }: { stats: Stats; from: Date; to: Date }) 
         <CardHeader title="Latency by pipeline stage" />
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="border-b border-slate-200 text-xs text-slate-500">
+            <thead className="border-b border-line text-xs text-ink-3">
               <tr>
                 <th className="px-5 py-2 text-left font-medium">Stage</th>
                 <th className="px-5 py-2 text-right font-medium">Median (p50)</th>
@@ -117,16 +118,16 @@ function Dashboard({ stats, from, to }: { stats: Stats; from: Date; to: Date }) 
                 <th className="px-5 py-2 text-right font-medium">Samples</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 tabular-nums">
+            <tbody className="divide-y divide-line tabular-nums">
               {LATENCY_STAGES.map(([key, label]) => {
                 const stat = stats.latency[key];
                 return (
                   <tr key={key}>
-                    <td className="px-5 py-2.5 text-slate-700">{label}</td>
-                    <td className="px-5 py-2.5 text-right font-medium text-slate-900">{formatMs(stat?.p50)}</td>
-                    <td className="px-5 py-2.5 text-right text-slate-700">{formatMs(stat?.p95)}</td>
-                    <td className="px-5 py-2.5 text-right text-slate-700">{formatMs(stat?.avg)}</td>
-                    <td className="px-5 py-2.5 text-right text-slate-500">{formatNumber(stat?.samples)}</td>
+                    <td className="px-5 py-2.5 text-ink-2">{label}</td>
+                    <td className="px-5 py-2.5 text-right font-medium text-ink">{formatMs(stat?.p50)}</td>
+                    <td className="px-5 py-2.5 text-right text-ink-2">{formatMs(stat?.p95)}</td>
+                    <td className="px-5 py-2.5 text-right text-ink-2">{formatMs(stat?.avg)}</td>
+                    <td className="px-5 py-2.5 text-right text-ink-3">{formatNumber(stat?.samples)}</td>
                   </tr>
                 );
               })}
@@ -147,9 +148,9 @@ function Dashboard({ stats, from, to }: { stats: Stats; from: Date; to: Date }) 
 function StatTile({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <Card className="px-5 py-4">
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-slate-900 tabular-nums">{value}</p>
-      {note && <p className="mt-0.5 text-xs text-slate-500">{note}</p>}
+      <p className="text-sm text-ink-3">{label}</p>
+      <p className="mt-1 text-2xl font-semibold text-ink tabular-nums">{value}</p>
+      {note && <p className="mt-0.5 text-xs text-ink-3">{note}</p>}
     </Card>
   );
 }
@@ -165,13 +166,13 @@ function DailyColumns({ data }: { data: DayCount[] }) {
 
   return (
     <div>
-      <p className="mb-2 h-5 text-sm text-slate-600" aria-live="polite">
+      <p className="mb-2 h-5 text-sm text-ink-2" aria-live="polite">
         {focused ? (
           <>
-            <strong className="text-slate-900">{formatNumber(focused.count)}</strong> calls on {label(focused)}
+            <strong className="text-ink">{formatNumber(focused.count)}</strong> calls on {label(focused)}
           </>
         ) : (
-          <span className="text-slate-400">Hover or focus a column for its value</span>
+          <span className="text-ink-4">Hover or focus a column for its value</span>
         )}
       </p>
       <div className="flex h-40 items-end gap-0.5 border-b" style={{ borderColor: BASELINE }}>
@@ -184,7 +185,7 @@ function DailyColumns({ data }: { data: DayCount[] }) {
             onMouseLeave={() => setActive(null)}
             onFocus={() => setActive(i)}
             onBlur={() => setActive(null)}
-            className="flex h-full flex-1 items-end justify-center focus-visible:outline-2 focus-visible:outline-brand-500"
+            className="flex h-full flex-1 items-end justify-center focus-visible:outline-2 focus-visible:outline-accent"
           >
             <span
               className="block w-full max-w-6 rounded-t"
@@ -197,7 +198,7 @@ function DailyColumns({ data }: { data: DayCount[] }) {
           </button>
         ))}
       </div>
-      <div className="mt-1 flex gap-0.5 text-[11px] text-slate-500">
+      <div className="mt-1 flex gap-0.5 text-[11px] text-ink-3">
         {data.map((d, i) => (
           <span key={d.day} className="flex-1 text-center">
             {i % labelEvery === 0 ? label(d) : ""}
@@ -205,13 +206,13 @@ function DailyColumns({ data }: { data: DayCount[] }) {
         ))}
       </div>
       <details className="mt-3 text-sm">
-        <summary className="cursor-pointer text-slate-500">Show as table</summary>
+        <summary className="cursor-pointer text-ink-3">Show as table</summary>
         <table className="mt-2 text-sm tabular-nums">
           <tbody>
             {data.map((d) => (
               <tr key={d.day}>
-                <td className="pr-6 text-slate-600">{label(d)}</td>
-                <td className="text-right text-slate-900">{d.count}</td>
+                <td className="pr-6 text-ink-2">{label(d)}</td>
+                <td className="text-right text-ink">{d.count}</td>
               </tr>
             ))}
           </tbody>
@@ -229,7 +230,7 @@ function Breakdown({ title, counts, order }: { title: string; counts: Record<str
       <CardHeader title={title} />
       <div className="space-y-3 px-5 py-4">
         {total === 0 ? (
-          <p className="text-sm text-slate-400">No analyzed calls in this period.</p>
+          <p className="text-sm text-ink-4">No analyzed calls in this period.</p>
         ) : (
           order.map((key) => {
             const count = counts[key] ?? 0;
@@ -237,9 +238,9 @@ function Breakdown({ title, counts, order }: { title: string; counts: Record<str
             return (
               <div key={key}>
                 <div className="mb-1 flex justify-between text-sm">
-                  <span className="text-slate-700">{humanize(key)}</span>
-                  <span className="text-slate-900 tabular-nums">
-                    {count} <span className="text-slate-500">({Math.round(share * 100)}%)</span>
+                  <span className="text-ink-2">{humanize(key)}</span>
+                  <span className="text-ink tabular-nums">
+                    {count} <span className="text-ink-3">({Math.round(share * 100)}%)</span>
                   </span>
                 </div>
                 <div className="h-3 rounded-r" aria-hidden>

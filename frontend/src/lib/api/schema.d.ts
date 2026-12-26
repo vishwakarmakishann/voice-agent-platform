@@ -400,8 +400,16 @@ export interface components {
             /** Started At */
             started_at: string | null;
             status: components["schemas"]["CallStatus"];
+            /** Stt Model */
+            stt_model: string | null;
+            /** Stt Provider */
+            stt_provider: string | null;
             /** Summary */
             summary: string | null;
+            /** Tts Model */
+            tts_model: string | null;
+            /** Tts Provider */
+            tts_provider: string | null;
             /** Turn Count */
             turn_count: number;
         };
@@ -716,6 +724,7 @@ export interface operations {
                 q?: string | null;
                 created_from?: string | null;
                 created_to?: string | null;
+                has_errors?: boolean;
                 deleted?: "exclude" | "only" | "include";
                 cursor?: string | null;
                 limit?: number;

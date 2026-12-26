@@ -1,94 +1,311 @@
 "use client";
 
-import { LiveKitRoom, RoomAudioRenderer } from "@livekit/components-react";
-import { Phone } from "lucide-react";
-import Link from "next/link";
-import { useState } from "react";
+import {
+  useConnectionState,
+  useLocalParticipant,
+  useRoomContext,
+  useTranscriptions,
+  useVoiceAssistant,
+} from "@livekit/components-react";
+import { ConnectionState } from "livekit-client";
+import { ArrowUp, Mic, MicOff, Phone, PhoneOff, TriangleAlert, Wrench } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
-import { Button, Card, ErrorNotice, PageHeader } from "@/components/ui";
-import { api, type Schemas, unwrap } from "@/lib/api/client";
+import { Badge, Card, cx, ErrorNotice } from "@/components/ui";
+import { formatClock, formatMs } from "@/lib/format";
+import { CHAT_TOPIC } from "@/lib/protocol";
 
-import { LiveCall } from "./live-call";
+import { useCall } from "./call-provider";
+import { buildConversation, type Pending, type Row, type Segment } from "./conversation";
+import { SidePanel } from "./side-panel";
 
-type Session = Schemas["StartCallResponse"];
-type Phase =
-  | { kind: "idle" }
-  | { kind: "starting" }
-  | { kind: "live"; session: Session }
-  | { kind: "ended"; callId: string };
+const MAX_MESSAGE_LENGTH = 1000;
+const SEGMENT_ATTRIBUTE = "lk.segment_id";
+const FINAL_ATTRIBUTE = "lk.transcription_final";
+
+const AGENT_STATE_LABELS: Record<string, string> = {
+  connecting: "Connecting",
+  initializing: "Starting",
+  listening: "Listening",
+  thinking: "Thinking",
+  speaking: "Speaking",
+};
+
+/**
+ * Speech still in progress, from LiveKit's transcription stream (one entry per segment).
+ * `timestamp` is when the segment's latest update was sent, by the agent worker's clock.
+ */
+function useLiveSegments(localIdentity: string): Segment[] {
+  const transcriptions = useTranscriptions();
+  return useMemo(
+    () =>
+      transcriptions
+        .filter((t) => t.text.trim())
+        .map((t) => ({
+          key: t.streamInfo.attributes?.[SEGMENT_ATTRIBUTE] ?? t.streamInfo.id,
+          text: t.text.trim(),
+          fromUser: t.participantInfo.identity === localIdentity,
+          final: t.streamInfo.attributes?.[FINAL_ATTRIBUTE] === "true",
+          timestamp: t.streamInfo.timestamp,
+        })),
+    [transcriptions, localIdentity],
+  );
+}
 
 export function Console() {
-  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  const [error, setError] = useState<Error>();
+  const { phase, events, error, start, clearError } = useCall();
+  const room = useRoomContext();
+  const connection = useConnectionState();
+  const { state: agentState } = useVoiceAssistant();
+  const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
+  const segments = useLiveSegments(localParticipant.identity);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [draft, setDraft] = useState("");
+  const bottomRef = useRef<HTMLDivElement>(null);
 
-  async function startCall() {
-    setError(undefined);
-    setPhase({ kind: "starting" });
-    try {
-      const session = unwrap(await api.POST("/api/calls"));
-      setPhase({ kind: "live", session });
-    } catch (err) {
-      setError(err instanceof Error ? err : new Error("Could not start the call"));
-      setPhase({ kind: "idle" });
-    }
+  const connected = phase === "live" && connection === ConnectionState.Connected;
+  const rows = useMemo(() => buildConversation(events, pending, segments), [events, pending, segments]);
+
+  const thinking = connected && agentState === "thinking";
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [rows.length, thinking]);
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || !connected) return;
+    setDraft("");
+    setPending((prev) => [...prev, { id: crypto.randomUUID(), text, sentAt: Date.now() }]);
+    await localParticipant.sendText(text, { topic: CHAT_TOPIC });
   }
 
-  return (
-    <div className="mx-auto max-w-4xl">
-      <PageHeader
-        title="Console"
-        description="Talk to the agent from your browser. Every call is recorded and shows up in Calls."
-      />
-      {error && (
-        <div className="mb-4">
-          <ErrorNotice error={error} />
-        </div>
-      )}
+  async function startCall() {
+    setPending([]);
+    await start();
+  }
 
-      {phase.kind === "live" ? (
-        <LiveKitRoom
-          serverUrl={phase.session.livekit_url}
-          token={phase.session.token}
-          connect
-          audio
-          video={false}
-          onDisconnected={() => setPhase({ kind: "ended", callId: phase.session.call_id })}
-          onError={(err) => setError(err)}
-        >
-          <RoomAudioRenderer />
-          <LiveCall />
-        </LiveKitRoom>
-      ) : (
-        <Card className="flex flex-col items-center gap-4 px-6 py-14 text-center">
-          {phase.kind === "ended" ? (
+  const title = phase === "live" ? "Live call" : phase === "ended" ? "Call ended" : "New call";
+
+  return (
+    <div className="flex h-full flex-col gap-5 lg:flex-row">
+      <Card className="flex min-h-[28rem] min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="flex items-center justify-between gap-4 border-b border-line px-6 py-4">
+          <h1 className="text-lg font-semibold">{title}</h1>
+          <Badge tone={connected ? "good" : "neutral"}>
+            <span className={cx("size-1.5 rounded-full", connected ? "bg-good" : "bg-ink-4")} />
+            {connected
+              ? (AGENT_STATE_LABELS[agentState] ?? "Connected")
+              : phase === "starting" || phase === "live"
+                ? "Connecting"
+                : phase === "ended"
+                  ? "Ended"
+                  : "Standby"}
+          </Badge>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5" aria-live="polite">
+          {error && (
+            <div className="mb-4">
+              <ErrorNotice error={error} onDismiss={clearError} />
+            </div>
+          )}
+          {rows.length === 0 && !thinking ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+              <span className="flex size-14 items-center justify-center rounded-full bg-subtle">
+                <Mic className="size-6 text-ink-3" aria-hidden />
+              </span>
+              <p className="text-[17px] font-medium text-ink">
+                {phase === "live" ? "Connected. Say hello." : "Talk to your voice agent"}
+              </p>
+              <p className="max-w-sm text-sm text-ink-3">
+                {phase === "live"
+                  ? "Speak naturally, or type a message below."
+                  : "Start a call to speak with the agent from your browser. Every call is recorded and appears in Call History."}
+              </p>
+            </div>
+          ) : (
+            <ol className="mx-auto max-w-3xl space-y-4">
+              {rows.map((row) => (
+                <ConversationRow key={row.key} row={row} />
+              ))}
+              {thinking && (
+                <li className="flex">
+                  <span className="flex items-center gap-1 rounded-[18px] bg-subtle px-4 py-3" aria-label="Agent is thinking">
+                    {[0, 150, 300].map((delay) => (
+                      <span
+                        key={delay}
+                        className="size-1.5 animate-bounce rounded-full bg-ink-4"
+                        style={{ animationDelay: `${delay}ms` }}
+                      />
+                    ))}
+                  </span>
+                </li>
+              )}
+              {phase === "ended" && (
+                <li className="flex items-center gap-3 pt-2 text-xs text-ink-3">
+                  <span className="h-px flex-1 bg-line" />
+                  Call ended
+                  <span className="h-px flex-1 bg-line" />
+                </li>
+              )}
+              <div ref={bottomRef} />
+            </ol>
+          )}
+        </div>
+
+        <form onSubmit={send} className="flex items-center gap-3 border-t border-line px-6 py-4">
+          <div className="relative flex-1">
+            <label htmlFor="message" className="sr-only">
+              Message
+            </label>
+            <input
+              id="message"
+              value={draft}
+              maxLength={MAX_MESSAGE_LENGTH}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={connected ? "Type a message…" : "Start a call to enable messaging"}
+              disabled={!connected}
+              className="w-full rounded-full border border-line-strong bg-surface py-3 pr-14 pl-5 text-[15px] placeholder:text-ink-4 focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none disabled:bg-subtle"
+            />
+            <button
+              type="submit"
+              aria-label="Send message"
+              disabled={!connected || !draft.trim()}
+              className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-ink text-white disabled:bg-line-strong"
+            >
+              <ArrowUp className="size-4" aria-hidden />
+            </button>
+          </div>
+          {phase === "live" ? (
             <>
-              <p className="text-sm text-slate-600">The call has ended.</p>
-              <div className="flex gap-2">
-                <Link
-                  href={`/calls/${phase.callId}`}
-                  className="rounded-md px-3.5 py-2 text-sm font-medium text-brand-700 ring-1 ring-brand-100 hover:bg-brand-50"
-                >
-                  View call details
-                </Link>
-                <Button onClick={startCall}>
-                  <Phone className="size-4" aria-hidden /> New call
-                </Button>
-              </div>
+              <button
+                type="button"
+                onClick={() => void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)}
+                aria-label={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"}
+                aria-pressed={!isMicrophoneEnabled}
+                disabled={!connected}
+                className={cx(
+                  "flex size-12 items-center justify-center rounded-full border",
+                  isMicrophoneEnabled
+                    ? "border-line-strong bg-surface text-ink hover:bg-hover"
+                    : "border-bad-line bg-bad-subtle text-bad",
+                )}
+              >
+                {isMicrophoneEnabled ? <Mic className="size-5" /> : <MicOff className="size-5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => void room.disconnect()}
+                aria-label="End call"
+                className="flex size-12 items-center justify-center rounded-full bg-bad text-white hover:opacity-90"
+              >
+                <PhoneOff className="size-5" />
+              </button>
             </>
           ) : (
-            <>
-              <p className="max-w-md text-sm text-slate-600">
-                Your browser will ask for microphone access. You can also type messages during the
-                call.
-              </p>
-              <Button onClick={startCall} disabled={phase.kind === "starting"}>
-                <Phone className="size-4" aria-hidden />
-                {phase.kind === "starting" ? "Starting…" : "Start a call"}
-              </Button>
-            </>
+            <button
+              type="button"
+              onClick={() => void startCall()}
+              disabled={phase === "starting"}
+              className="flex h-12 items-center gap-2 rounded-full bg-ink px-5 text-sm font-medium text-white hover:bg-ink-2 disabled:bg-ink-4"
+            >
+              <Phone className="size-4" aria-hidden />
+              {phase === "starting" ? "Starting…" : phase === "ended" ? "New call" : "Start call"}
+            </button>
           )}
-        </Card>
-      )}
+        </form>
+      </Card>
+
+      <SidePanel onNewCall={() => void startCall()} />
     </div>
+  );
+}
+
+function Meta({ children, right }: { children: React.ReactNode; right?: boolean }) {
+  return (
+    <div className={cx("mb-1 flex items-center gap-2 px-1 text-xs text-ink-3", right && "justify-end")}>
+      {children}
+    </div>
+  );
+}
+
+function ConversationRow({ row }: { row: Row }) {
+  if (row.kind === "turn") {
+    const { turn } = row;
+    const fromUser = turn.role === "user";
+    return (
+      <li className={cx("flex flex-col", fromUser ? "items-end" : "items-start")}>
+        <Meta right={fromUser}>
+          <span className="font-medium text-ink-2">{fromUser ? "You" : "Agent"}</span>
+          {turn.offset_ms != null && <span className="font-mono">{formatClock(turn.offset_ms)}</span>}
+          {turn.interrupted && <Badge tone="warn">interrupted</Badge>}
+        </Meta>
+        <p
+          className={cx(
+            "max-w-[85%] rounded-[18px] px-4 py-2.5 text-[15px] leading-relaxed",
+            fromUser ? "rounded-br-md bg-accent text-white" : "rounded-bl-md bg-subtle text-ink",
+          )}
+        >
+          {turn.text}
+        </p>
+        {!fromUser && turn.e2e_latency_ms != null && (
+          <span className="mt-1 px-1 text-[11px] text-ink-4" title="Time from you finishing speaking to the agent starting to reply">
+            Responded in {formatMs(turn.e2e_latency_ms)}
+          </span>
+        )}
+      </li>
+    );
+  }
+  if (row.kind === "live" || row.kind === "pending") {
+    const fromUser = row.kind === "pending" || row.fromUser;
+    return (
+      <li className={cx("flex flex-col", fromUser ? "items-end" : "items-start")}>
+        <Meta right={fromUser}>
+          <span className="font-medium text-ink-2">{fromUser ? "You" : "Agent"}</span>
+          <span className="italic">{row.kind === "pending" ? "sending…" : "speaking…"}</span>
+        </Meta>
+        <p
+          className={cx(
+            "max-w-[85%] rounded-[18px] px-4 py-2.5 text-[15px] leading-relaxed opacity-70",
+            fromUser ? "rounded-br-md bg-accent text-white" : "rounded-bl-md bg-subtle text-ink",
+          )}
+        >
+          {row.text}
+        </p>
+      </li>
+    );
+  }
+  if (row.kind === "tool") {
+    const { tool } = row;
+    return (
+      <li className="flex justify-center">
+        <details className="group max-w-xl rounded-full border border-line px-3 py-1 text-xs text-ink-3 open:rounded-control open:bg-subtle">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5">
+            <Wrench className="size-3" aria-hidden />
+            Used <span className="font-mono text-ink-2">{tool.name}</span>
+            {tool.is_error && <Badge tone="bad">failed</Badge>}
+          </summary>
+          <dl className="mt-2 space-y-1 pb-1 font-mono break-words text-ink-2">
+            <dt className="text-ink-4">arguments</dt>
+            <dd>{JSON.stringify(tool.arguments)}</dd>
+            <dt className="text-ink-4">output</dt>
+            <dd>{tool.output ?? "—"}</dd>
+          </dl>
+        </details>
+      </li>
+    );
+  }
+  const { error } = row;
+  return (
+    <li className="flex justify-center">
+      <span className="inline-flex max-w-xl items-start gap-1.5 rounded-control border border-bad-line bg-bad-subtle px-3 py-1.5 text-xs text-bad">
+        <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+        <span>
+          <strong className="uppercase">{error.source}</strong> {error.message}
+        </span>
+      </span>
+    </li>
   );
 }

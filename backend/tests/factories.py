@@ -26,7 +26,7 @@ def api_settings(**overrides: Any) -> ApiSettings:
         "web_origins": "http://localhost:3000",
         **overrides,
     }
-    return ApiSettings(_env_file=None, **values)  # type: ignore[call-arg]
+    return ApiSettings(_env_file=None, **values)
 
 
 def agent_settings(**overrides: Any) -> AgentSettings:
@@ -44,7 +44,7 @@ def agent_settings(**overrides: Any) -> AgentSettings:
         "agent_prompt_file": str(PROMPT_FILE),
         **overrides,
     }
-    return AgentSettings(_env_file=None, **values)  # type: ignore[call-arg]
+    return AgentSettings(_env_file=None, **values)
 
 
 def analytics_settings(**overrides: Any) -> AnalyticsSettings:
@@ -55,4 +55,4 @@ def analytics_settings(**overrides: Any) -> AnalyticsSettings:
         "groq_api_key": "gq",
         **overrides,
     }
-    return AnalyticsSettings(_env_file=None, **values)  # type: ignore[call-arg]
+    return AnalyticsSettings(_env_file=None, **values)

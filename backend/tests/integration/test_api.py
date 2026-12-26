@@ -118,7 +118,7 @@ async def test_start_call_mints_token_with_explicit_dispatch(
 async def _seed_finished_call(db: Database, settings: ApiSettings, *, recording: bool) -> uuid.UUID:
     async with db.session() as session:
         repo = CallRepository(session)
-        call = await repo.create_web_call(f"room-{uuid.uuid4()}", None)  # type: ignore[arg-type]
+        call = await repo.create_web_call(f"room-{uuid.uuid4()}", None)
         call_id = call.id
         await repo.start_call(
             call_id,
@@ -173,6 +173,12 @@ async def test_call_list_detail_and_recording(
     ).json()
     assert page2["items"][0]["id"] == str(call_id) and page2["next_cursor"] is None
     assert (await app_client.get("/api/calls", params={"cursor": "garbage"})).status_code == 400
+    with_errors = (await app_client.get("/api/calls", params={"has_errors": "true"})).json()[
+        "items"
+    ]
+    # both seeded calls have one error
+    assert {c["id"] for c in with_errors} == {str(call_id), str(other)}
+    assert page["items"][0]["llm_provider"] == "groq"
 
     detail = (await app_client.get(f"/api/calls/{call_id}")).json()
     assert detail["status"] == "completed" and detail["end_reason"] == "caller_hangup"
@@ -257,8 +263,8 @@ async def test_livekit_webhook_closes_unfinalized_calls(
     )
     assert res.status_code == 204
     async with db.session() as session:
-        call = await CallRepository(session).get(call_id)
-    assert call is not None and call.status is CallStatus.ABANDONED
+        stored = await CallRepository(session).get(call_id)
+    assert stored is not None and stored.status is CallStatus.ABANDONED
 
 
 async def test_health(app_client: httpx.AsyncClient) -> None:

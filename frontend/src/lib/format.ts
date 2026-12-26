@@ -6,6 +6,15 @@ export function formatDuration(ms: number | null | undefined): string {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
+/** Elapsed time as m:ss (or h:mm:ss), for live timers. */
+export function formatClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = (total % 60).toString().padStart(2, "0");
+  return h ? `${h}:${m.toString().padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
 export function formatMs(ms: number | null | undefined): string {
   if (ms == null) return "—";
   return ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`;

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import Text, and_, cast, func, or_, select, tuple_, update
+from sqlalchemy import Text, Update, and_, cast, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from voice_platform.db.base import utcnow
@@ -49,6 +49,10 @@ class CallOutcome:
     llm_output_tokens: int | None = None
     tts_characters: int | None = None
     stt_audio_seconds: float | None = None
+    # Set when LiveKit's usage report shows which model(s) answered; otherwise the values recorded
+    # at call start (the configured primary model) are kept.
+    llm_provider: str | None = None
+    llm_model: str | None = None
     recording_key: str | None = None
     recording_content_type: str | None = None
     recording_size_bytes: int | None = None
@@ -61,6 +65,7 @@ class CallFilters:
     query: str | None = None
     created_from: datetime | None = None
     created_to: datetime | None = None
+    has_errors: bool = False
     deleted: DeletedFilter = "exclude"
 
 
@@ -81,9 +86,13 @@ class CallRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.db = session
 
+    async def _update_calls(self, statement: Update) -> list[uuid.UUID]:
+        """Run an UPDATE on `calls` and return the ids of the rows it changed."""
+        return list((await self.db.scalars(statement.returning(Call.id))).all())
+
     # -- creation & lifecycle (API + agent) ---------------------------------
 
-    async def create_web_call(self, room_name: str, created_by_user_id: uuid.UUID) -> Call:
+    async def create_web_call(self, room_name: str, created_by_user_id: uuid.UUID | None) -> Call:
         call = Call(
             room_name=room_name,
             channel=CallChannel.WEB,
@@ -168,6 +177,9 @@ class CallRepository:
             .scalar_subquery()
         )
         values = _as_dict(outcome)
+        for keep_if_unknown in ("llm_provider", "llm_model"):
+            if values[keep_if_unknown] is None:
+                del values[keep_if_unknown]
         values["analysis_available_at"] = (
             outcome.ended_at if outcome.analysis_status is AnalysisStatus.PENDING else None
         )
@@ -178,7 +190,7 @@ class CallRepository:
     async def abandon_room(self, room_name: str) -> int:
         """Close calls in a finished room that the agent never finalized. Returns rows changed."""
         now = utcnow()
-        result = await self.db.execute(
+        changed = await self._update_calls(
             update(Call)
             .where(Call.room_name == room_name, Call.status.in_(_OPEN_STATUSES))
             .values(
@@ -188,11 +200,11 @@ class CallRepository:
                 analysis_status=AnalysisStatus.SKIPPED,
             )
         )
-        return result.rowcount or 0  # type: ignore[attr-defined]
+        return len(changed)
 
     async def abandon_stale(self, pending_before: datetime, started_before: datetime) -> int:
         """Close calls that never started, or ran longer than the maximum call duration."""
-        result = await self.db.execute(
+        changed = await self._update_calls(
             update(Call)
             .where(
                 or_(
@@ -207,7 +219,7 @@ class CallRepository:
                 analysis_status=AnalysisStatus.SKIPPED,
             )
         )
-        return result.rowcount or 0  # type: ignore[attr-defined]
+        return len(changed)
 
     # -- reads (API) ----------------------------------------------------------
 
@@ -227,6 +239,8 @@ class CallRepository:
             stmt = stmt.where(Call.created_at >= filters.created_from)
         if filters.created_to:
             stmt = stmt.where(Call.created_at < filters.created_to)
+        if filters.has_errors:
+            stmt = stmt.where(Call.error_count > 0)
         if filters.query:
             like = f"%{_escape_like(filters.query)}%"
             stmt = stmt.where(
@@ -271,14 +285,14 @@ class CallRepository:
         return call, list(turns), list(tools), list(errors)
 
     async def set_deleted(self, call_id: uuid.UUID, deleted: bool) -> bool:
-        result = await self.db.execute(
+        changed = await self._update_calls(
             update(Call).where(Call.id == call_id).values(deleted_at=utcnow() if deleted else None)
         )
-        return bool(result.rowcount)  # type: ignore[attr-defined]
+        return bool(changed)
 
     async def request_analysis(self, call_id: uuid.UUID) -> bool:
         """Queue a finished call for (re-)analysis. Returns False if the call is still open."""
-        result = await self.db.execute(
+        changed = await self._update_calls(
             update(Call)
             .where(Call.id == call_id, Call.status.not_in(_OPEN_STATUSES))
             .values(
@@ -288,7 +302,7 @@ class CallRepository:
                 analysis_available_at=utcnow(),
             )
         )
-        return bool(result.rowcount)  # type: ignore[attr-defined]
+        return bool(changed)
 
     # -- analytics queue ------------------------------------------------------
 
@@ -319,12 +333,12 @@ class CallRepository:
 
     async def requeue_stuck_analysis(self, running_before: datetime) -> int:
         """Return RUNNING jobs whose worker died back to the queue."""
-        result = await self.db.execute(
+        changed = await self._update_calls(
             update(Call)
             .where(Call.analysis_status == AnalysisStatus.RUNNING, Call.updated_at < running_before)
             .values(analysis_status=AnalysisStatus.PENDING, analysis_available_at=utcnow())
         )
-        return result.rowcount or 0  # type: ignore[attr-defined]
+        return len(changed)
 
     async def save_analysis(self, call_id: uuid.UUID, values: dict[str, Any]) -> None:
         await self.db.execute(
