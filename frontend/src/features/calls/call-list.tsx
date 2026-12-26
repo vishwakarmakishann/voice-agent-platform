@@ -1,16 +1,18 @@
 "use client";
 
-import { RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { RefreshCw, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { Sheet } from "@/components/sheet";
 import { Button, Card, cx, EmptyState, ErrorNotice, inputClass, PageHeader, Spinner, StatusBadge } from "@/components/ui";
 import { api, type CallSummary, unwrap } from "@/lib/api/client";
 import type { paths } from "@/lib/api/schema";
 import { formatDateTime, formatDuration, formatMs, humanize } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
+import { DESKTOP_QUERY, useMediaQuery } from "@/lib/use-media-query";
 
 type Query = NonNullable<paths["/api/calls"]["get"]["parameters"]["query"]>;
 type Filters = Pick<Query, "status" | "q" | "deleted" | "has_errors" | "agent_id"> & { from?: string; to?: string };
@@ -47,6 +49,62 @@ function Models({ call }: { call: CallSummary }) {
           {label} · <span className="text-ink-2">{provider ?? "—"}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+function CallCard({
+  call,
+  canManage,
+  onToggleDeleted,
+}: {
+  call: CallSummary;
+  canManage: boolean;
+  onToggleDeleted: () => void;
+}) {
+  return (
+    <div className="relative rounded-card border border-line bg-surface p-4 shadow-card active:bg-subtle">
+      <div className="flex items-center justify-between gap-2">
+        <StatusBadge value={call.status} />
+        <span className="text-xs text-ink-3">{formatDateTime(call.started_at ?? call.created_at)}</span>
+      </div>
+      <Link
+        href={`/calls/${call.id}`}
+        className="mt-2 block text-[15px] leading-snug text-ink after:absolute after:inset-0"
+      >
+        <span className="line-clamp-2">
+          {call.summary ?? (call.analysis_status === "completed" ? "No summary" : `Analysis ${humanize(call.analysis_status).toLowerCase()}`)}
+        </span>
+      </Link>
+      <p className="mt-1.5 text-xs text-ink-3">
+        {[call.agent_name, formatDuration(call.duration_ms), `${call.turn_count} ${call.turn_count === 1 ? "turn" : "turns"}`, call.avg_e2e_latency_ms != null && `${formatMs(call.avg_e2e_latency_ms)} avg`]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+      {(call.resolution || call.end_reason || call.error_count > 0 || canManage) && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {call.resolution && <StatusBadge value={call.resolution} />}
+          {call.end_reason && (
+            <span className="rounded-full bg-subtle px-2 py-0.5 text-xs text-ink-3">{humanize(call.end_reason)}</span>
+          )}
+          {call.error_count > 0 && (
+            <span className="rounded-full bg-bad-subtle px-2 py-0.5 text-xs font-medium text-bad">
+              {call.error_count} {call.error_count === 1 ? "error" : "errors"}
+            </span>
+          )}
+          {canManage && (
+            // Above the card's link, so tapping it does not open the call.
+            <button
+              type="button"
+              onClick={onToggleDeleted}
+              aria-label={call.deleted_at ? "Restore call" : "Delete call"}
+              className="relative z-10 ml-auto flex size-9 items-center justify-center rounded-full text-ink-3 hover:bg-hover"
+            >
+              {call.deleted_at ? <RotateCcw className="size-4" /> : <Trash2 className="size-4" />}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -100,6 +158,92 @@ export function CallList() {
     }
   }
 
+  const wide = useMediaQuery(DESKTOP_QUERY);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const clearFilters = () => {
+    setSearch("");
+    setFilters({ deleted: "exclude" });
+  };
+  const activeFilters = [
+    filters.status,
+    filters.agent_id,
+    filters.has_errors,
+    filters.deleted === "only",
+    filters.from,
+    filters.to,
+  ].filter(Boolean).length;
+  // Inline on wide screens; in a sheet on phones.
+  const filterFields = (
+    <>
+            <div className="w-full lg:w-40">
+            <label htmlFor="call-status" className="sr-only">Status</label>
+            <select
+              id="call-status"
+              value={filters.status ?? ""}
+              onChange={(e) => setFilters((f) => ({ ...f, status: (e.target.value || undefined) as Filters["status"] }))}
+              className={inputClass}
+            >
+              <option value="">All statuses</option>
+              {STATUSES.map((s) => (
+                <option key={s} value={s}>{humanize(s)}</option>
+              ))}
+            </select>
+            </div>
+            {agents.data && agents.data.length > 1 && (
+              <div className="w-full lg:w-44">
+                <label htmlFor="call-agent" className="sr-only">Agent</label>
+                <select
+                  id="call-agent"
+                  value={filters.agent_id ?? ""}
+                  onChange={(e) => setFilters((f) => ({ ...f, agent_id: e.target.value || undefined }))}
+                  className={inputClass}
+                >
+                  <option value="">All agents</option>
+                  {agents.data.map((agent) => (
+                    <option key={agent.id} value={agent.id}>{agent.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <label className="flex items-center gap-2 rounded-control border border-line-strong px-3 py-2 text-sm text-ink-2">
+              <input
+                type="checkbox"
+                checked={Boolean(filters.has_errors)}
+                onChange={(e) => setFilters((f) => ({ ...f, has_errors: e.target.checked || undefined }))}
+              />
+              Has errors
+            </label>
+            {canManage && (
+              <label className="flex items-center gap-2 rounded-control border border-line-strong px-3 py-2 text-sm text-ink-2">
+                <input
+                  type="checkbox"
+                  checked={filters.deleted === "only"}
+                  onChange={(e) => setFilters((f) => ({ ...f, deleted: e.target.checked ? "only" : "exclude" }))}
+                />
+                Deleted calls
+              </label>
+            )}
+            <label className="flex items-center gap-2 rounded-control border border-line-strong px-3 py-1.5 text-sm text-ink-3">
+              From
+              <input
+                type="date"
+                value={filters.from ?? ""}
+                onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value || undefined }))}
+                className="bg-transparent text-ink focus:outline-none"
+              />
+            </label>
+            <label className="flex items-center gap-2 rounded-control border border-line-strong px-3 py-1.5 text-sm text-ink-3">
+              To
+              <input
+                type="date"
+                value={filters.to ?? ""}
+                onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value || undefined }))}
+                className="bg-transparent text-ink focus:outline-none"
+              />
+            </label>
+    </>
+  );
+
   const calls = [...(first.data ?? []), ...more.items];
   const filtered =
     Boolean(filters.status || filters.q || filters.has_errors || filters.agent_id || filters.from || filters.to) ||
@@ -107,114 +251,71 @@ export function CallList() {
 
   return (
     <div className="mx-auto max-w-7xl">
-      <Card className="p-6 lg:p-8">
+      {/* Phones: no outer card, the calls are cards themselves. */}
+      <Card className="max-lg:border-0 max-lg:bg-transparent max-lg:shadow-none lg:p-8">
         <PageHeader
           eyebrow="Analysis"
           title="Calls"
           description="Every call the agent handled, with recordings, latency, tools and diagnostics."
           actions={
-            <Button variant="secondary" onClick={first.reload} disabled={first.loading}>
-              <RefreshCw className={cx("size-4", first.loading && "animate-spin")} aria-hidden /> Refresh
+            <Button variant="secondary" onClick={first.reload} disabled={first.loading} aria-label="Refresh">
+              <RefreshCw className={cx("size-4", first.loading && "animate-spin")} aria-hidden />
+              <span className="max-lg:hidden">Refresh</span>
             </Button>
           }
         />
 
         <form
-          className="mb-5 flex flex-wrap items-center gap-2"
+          className="mb-4 flex items-center gap-2 lg:mb-5 lg:flex-wrap"
           onSubmit={(e) => {
             e.preventDefault();
             setFilters((f) => ({ ...f, q: search.trim() || undefined }));
           }}
         >
-          <div className="w-full sm:w-72">
+          <div className="min-w-0 flex-1 lg:w-72 lg:flex-none">
             <label htmlFor="call-search" className="sr-only">Search</label>
             <input
               id="call-search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onBlur={() => setFilters((f) => ({ ...f, q: search.trim() || undefined }))}
-              placeholder="Search summary, participant or call ID"
+              placeholder="Search calls"
+              enterKeyHint="search"
               className={inputClass}
             />
           </div>
-          <div className="w-40">
-          <label htmlFor="call-status" className="sr-only">Status</label>
-          <select
-            id="call-status"
-            value={filters.status ?? ""}
-            onChange={(e) => setFilters((f) => ({ ...f, status: (e.target.value || undefined) as Filters["status"] }))}
-            className={inputClass}
-          >
-            <option value="">All statuses</option>
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>{humanize(s)}</option>
-            ))}
-          </select>
-          </div>
-          {agents.data && agents.data.length > 1 && (
-            <div className="w-44">
-              <label htmlFor="call-agent" className="sr-only">Agent</label>
-              <select
-                id="call-agent"
-                value={filters.agent_id ?? ""}
-                onChange={(e) => setFilters((f) => ({ ...f, agent_id: e.target.value || undefined }))}
-                className={inputClass}
-              >
-                <option value="">All agents</option>
-                {agents.data.map((agent) => (
-                  <option key={agent.id} value={agent.id}>{agent.name}</option>
-                ))}
-              </select>
-            </div>
+          {wide && filterFields}
+          {!wide && (
+            <Button variant="secondary" onClick={() => setFiltersOpen(true)} className="shrink-0">
+              <SlidersHorizontal className="size-4" aria-hidden />
+              Filters{activeFilters > 0 && ` (${activeFilters})`}
+            </Button>
           )}
-          <label className="flex items-center gap-2 rounded-control border border-line-strong px-3 py-2 text-sm text-ink-2">
-            <input
-              type="checkbox"
-              checked={Boolean(filters.has_errors)}
-              onChange={(e) => setFilters((f) => ({ ...f, has_errors: e.target.checked || undefined }))}
-            />
-            Has errors
-          </label>
-          {canManage && (
-            <label className="flex items-center gap-2 rounded-control border border-line-strong px-3 py-2 text-sm text-ink-2">
-              <input
-                type="checkbox"
-                checked={filters.deleted === "only"}
-                onChange={(e) => setFilters((f) => ({ ...f, deleted: e.target.checked ? "only" : "exclude" }))}
-              />
-              Deleted calls
-            </label>
-          )}
-          <label className="flex items-center gap-2 rounded-control border border-line-strong px-3 py-1.5 text-sm text-ink-3">
-            From
-            <input
-              type="date"
-              value={filters.from ?? ""}
-              onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value || undefined }))}
-              className="bg-transparent text-ink focus:outline-none"
-            />
-          </label>
-          <label className="flex items-center gap-2 rounded-control border border-line-strong px-3 py-1.5 text-sm text-ink-3">
-            To
-            <input
-              type="date"
-              value={filters.to ?? ""}
-              onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value || undefined }))}
-              className="bg-transparent text-ink focus:outline-none"
-            />
-          </label>
-          {filtered && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setSearch("");
-                setFilters({ deleted: "exclude" });
-              }}
-            >
+          {wide && filtered && (
+            <Button variant="ghost" onClick={clearFilters}>
               Clear
             </Button>
           )}
         </form>
+        {!wide && (
+          <Sheet
+            open={filtersOpen}
+            title="Filter calls"
+            onClose={() => setFiltersOpen(false)}
+            footer={
+              <div className="flex gap-2">
+                <Button variant="secondary" onClick={clearFilters} disabled={!filtered} className="flex-1">
+                  Clear
+                </Button>
+                <Button onClick={() => setFiltersOpen(false)} className="flex-1">
+                  Show calls
+                </Button>
+              </div>
+            }
+          >
+            <div className="flex flex-col gap-3">{filterFields}</div>
+          </Sheet>
+        )}
 
         {(first.error || actionError) && (
           <div className="mb-4">
@@ -232,6 +333,14 @@ export function CallList() {
               </>
             )}
           </EmptyState>
+        ) : !wide ? (
+          <ul className="space-y-2.5">
+            {calls.map((call) => (
+              <li key={call.id}>
+                <CallCard call={call} canManage={canManage} onToggleDeleted={() => void toggleDeleted(call)} />
+              </li>
+            ))}
+          </ul>
         ) : (
           <div className="overflow-x-auto rounded-card border border-line">
             <table className="w-full text-left text-sm">

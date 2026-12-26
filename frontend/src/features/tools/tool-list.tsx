@@ -31,7 +31,7 @@ export function ToolList() {
           canManage && (
             <Link
               href="/tools/new"
-              className="inline-flex items-center rounded-control bg-ink px-3.5 py-2 text-sm font-medium text-white hover:bg-ink-2"
+              className="inline-flex items-center rounded-control bg-ink px-3.5 py-2 text-sm font-medium whitespace-nowrap text-white hover:bg-ink-2"
             >
               New tool
             </Link>
@@ -58,7 +58,7 @@ export function ToolList() {
             {canManage ? "Add one to let agents look things up or take actions." : "Ask an owner or admin to add one."}
           </EmptyState>
         ) : (
-          <table className="w-full text-sm">
+          <table className="data-table w-full text-sm">
             <thead className="border-b border-line bg-subtle text-left text-xs text-ink-3">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Tool</th>
@@ -81,14 +81,16 @@ export function ToolList() {
                       </div>
                     )}
                   </td>
-                  <td className="max-w-xs px-4 py-3 text-ink-2">
+                  <td className="max-w-xs px-4 py-3 text-ink-2" data-label="Calls">
                     <span className="font-mono text-xs">
                       {tool.spec.kind === "database"
                         ? `SQL · ${tool.spec.connection.database} on ${tool.spec.connection.host}`
                         : `${tool.spec.method} ${new URL(tool.spec.url).host}`}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-ink-2">{formatDateTime(tool.updated_at)}</td>
+                  <td className="px-4 py-3 text-ink-2" data-label="Last change">
+                    {formatDateTime(tool.updated_at)}
+                  </td>
                 </tr>
               ))}
             </tbody>

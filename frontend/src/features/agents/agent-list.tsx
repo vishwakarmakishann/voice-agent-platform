@@ -47,7 +47,7 @@ export function AgentList() {
               {canManage ? "Create the first one with the form." : "Ask an owner or admin to create one."}
             </EmptyState>
           ) : (
-            <table className="w-full text-sm">
+            <table className="data-table w-full text-sm">
               <thead className="border-b border-line bg-subtle text-left text-xs text-ink-3">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Agent</th>
@@ -67,12 +67,14 @@ export function AgentList() {
                         {agent.archived && <Badge>Archived</Badge>}
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-ink-2">
+                    <td className="px-4 py-3 text-ink-2" data-label="Published">
                       {agent.published_version_number !== null
                         ? `Version ${agent.published_version_number} · ${formatDateTime(agent.published_at)}`
                         : "Not published"}
                     </td>
-                    <td className="px-4 py-3 text-ink-2">{formatDateTime(agent.updated_at)}</td>
+                    <td className="px-4 py-3 text-ink-2" data-label="Last change">
+                      {formatDateTime(agent.updated_at)}
+                    </td>
                   </tr>
                 ))}
               </tbody>

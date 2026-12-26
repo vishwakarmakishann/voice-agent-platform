@@ -42,7 +42,7 @@ function OrganizationDirectory() {
           ) : organizations.data?.length === 0 ? (
             <EmptyState title="No organizations yet">Create the first one with the form.</EmptyState>
           ) : (
-            <table className="w-full text-sm">
+            <table className="data-table w-full text-sm">
               <thead className="border-b border-line bg-subtle text-left text-xs text-ink-3">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Organization</th>
@@ -60,8 +60,12 @@ function OrganizationDirectory() {
                       <p className="font-medium text-ink">{organization.name}</p>
                       <p className="text-xs text-ink-3">{organization.slug}</p>
                     </td>
-                    <td className="px-4 py-3 text-ink-2 tabular-nums">{formatNumber(organization.member_count)}</td>
-                    <td className="px-4 py-3 text-ink-2">{formatDateTime(organization.created_at)}</td>
+                    <td className="px-4 py-3 text-ink-2 tabular-nums" data-label="Members">
+                      {formatNumber(organization.member_count)}
+                    </td>
+                    <td className="px-4 py-3 text-ink-2" data-label="Created">
+                      {formatDateTime(organization.created_at)}
+                    </td>
                     <td className="px-4 py-3 text-right">
                       <Button
                         variant="ghost"

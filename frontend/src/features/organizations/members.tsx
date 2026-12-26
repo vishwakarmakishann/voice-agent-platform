@@ -86,7 +86,7 @@ function MemberDirectory({ organizationId, organizationName }: { organizationId:
               <Spinner />
             </div>
           ) : (
-            <table className="w-full text-sm">
+            <table className="data-table w-full text-sm">
               <thead className="border-b border-line bg-subtle text-left text-xs text-ink-3">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Member</th>
@@ -116,7 +116,7 @@ function MemberDirectory({ organizationId, organizationName }: { organizationId:
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3" data-label="Role">
                         <label htmlFor={`role-${member.user_id}`} className="sr-only">
                           Role for {member.email}
                         </label>
@@ -130,7 +130,9 @@ function MemberDirectory({ organizationId, organizationName }: { organizationId:
                           <RoleOptions canGrantOwner={isOwner || member.role === "owner"} />
                         </select>
                       </td>
-                      <td className="px-4 py-3 text-ink-2">{formatDateTime(member.last_login_at)}</td>
+                      <td className="px-4 py-3 text-ink-2" data-label="Last sign-in">
+                        {formatDateTime(member.last_login_at)}
+                      </td>
                       <td className="px-4 py-3 text-right">
                         {!self &&
                           !locked &&
