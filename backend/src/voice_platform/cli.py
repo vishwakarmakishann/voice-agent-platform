@@ -258,9 +258,9 @@ def _cmd_demo_inventory(args: argparse.Namespace) -> None:
     if result.agent_created:
         print(f"Agent {AGENT_NAME!r} created and published (models from {result.models_from!r}).")
     else:
-        print(f"Agent {AGENT_NAME!r} already exists: left unchanged.")
+        print(f"Agent {AGENT_NAME!r}: prompt and tools reset and published; models kept.")
     print("Some customers to try (phone, order, status):")
-    for sample in result.samples[:6]:
+    for sample in result.samples:  # at most a few dozen
         print(
             f"  {sample.customer_name}: {sample.customer_phone}, order {sample.order_number},"
             f" {sample.status}"

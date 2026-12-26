@@ -15,7 +15,8 @@ from sqlalchemy.engine import make_url
 
 from tests.conftest import AgentRef
 from voice_platform.agent_definitions.definition import AgentDefinition
-from voice_platform.config import ApiSettings
+from voice_platform.agent_definitions.repository import AgentRepository
+from voice_platform.config import ApiSettings, LlmSpec
 from voice_platform.db.engine import Database
 from voice_platform.db.models import Agent, AgentVersion, Organization, Tool, User
 from voice_platform.demo.inventory import AGENT_NAME, AGENT_ROLE, DATABASE, OWNER_ROLE, set_up
@@ -49,6 +50,26 @@ async def store(
         await admin.close()
 
 
+_AGE_STATEMENTS = {
+    "order_quotes": "UPDATE order_quotes SET created_at = created_at - interval '1 minute'",
+    "cancellation_requests": (
+        "UPDATE cancellation_requests SET created_at = created_at - interval '1 minute'"
+    ),
+}
+
+
+async def _age(settings: ApiSettings, table: str) -> None:
+    """Make the store's pending confirmations old enough to confirm, as if read back meanwhile."""
+    url = make_url(settings.sqlalchemy_url)
+    store = await asyncpg.connect(
+        host=url.host, port=url.port, user=url.username, password=url.password, database=DATABASE
+    )
+    try:
+        await store.execute(_AGE_STATEMENTS[table])
+    finally:
+        await store.close()
+
+
 class Tools:
     """The organization's demo tools, run as a call would run them."""
 
@@ -74,10 +95,16 @@ class Tools:
 
 
 async def test_the_demo_store_takes_orders_through_its_tools(
-    settings: ApiSettings, clean_db: Database, orgs: dict[str, Organization], store: None
+    settings: ApiSettings,
+    clean_db: Database,
+    orgs: dict[str, Organization],
+    users: dict[str, User],
+    store: None,
 ) -> None:
+    owner_id = users["admin"].id
     result = await set_up(settings, "acme")
-    assert result.tools_created == 6 and result.agent_created and result.models_from == "Support"
+    assert result.tools_created == 8 and result.agent_created and result.models_from == "Support"
+    assert all(sample.customer_phone[0] in "6789" for sample in result.samples)
     sample = result.samples[0]
 
     async with clean_db.session() as session:
@@ -87,7 +114,7 @@ async def test_the_demo_store_takes_orders_through_its_tools(
         version = await session.get(AgentVersion, agent.published_version_id)
         assert version is not None
     definition = AgentDefinition.model_validate(version.definition)
-    assert len(definition.custom_tools) == 6 and "end_call" in definition.tools
+    assert len(definition.custom_tools) == 8 and "end_call" in definition.tools
     assert definition.llm[0].model == "test-model"  # copied from the Support agent
     assert {parse_spec(r.spec).kind for r in rows} == {"database"}
 
@@ -101,30 +128,56 @@ async def test_the_demo_store_takes_orders_through_its_tools(
                 p for p in await tools.rows("check_inventory", product="o") if p["quantity"]
             ]
             first, second = in_stock[0], in_stock[1]
-            phone = "(555) 010-2030"
+            phone = "+91 98765 43210"  # spoken with a country code and spaces
 
-            placed = await tools.rows(
-                "place_order",
+            for wrong in ("80991735330", "12345", "5876543210"):
+                ok, refused = await tools.run(
+                    "quote_order",
+                    customer_name="Test Caller",
+                    customer_phone=wrong,
+                    sku=first["sku"],
+                    quantity=1,
+                )
+                assert not ok and "not a valid Indian mobile number" in refused
+                assert "Ask the caller to say the number again" in refused
+
+            quote = await tools.rows(
+                "quote_order",
                 customer_name="Test Caller",
                 customer_phone=phone,
                 sku=first["sku"].lower(),  # spoken SKUs arrive in any case
                 quantity=1,
             )
+            number = quote[0]["quote_number"]
+            assert "Not placed yet" in quote[0]["next_step"]
+            # Confirming in the same breath, before the quote could be read back, is refused.
+            ok, too_soon = await tools.run("place_order", quote_number=number)
+            assert not ok and "has not been confirmed" in too_soon
+            await _age(settings, "order_quotes")
+            placed = await tools.rows("place_order", quote_number=number)
             order = placed[0]["order_number"]
-            added = await tools.rows(
-                "place_order",
+            ok, twice = await tools.run("place_order", quote_number=number)
+            assert not ok and twice == f"Quote {number} was already placed"
+
+            addition = await tools.rows(
+                "quote_order",
                 customer_name="Test Caller",
-                customer_phone="5550102030",
+                customer_phone="09876543210",  # the same number with a leading 0
                 sku=second["sku"],
                 quantity=2,
                 order_number=order,
             )
+            await _age(settings, "order_quotes")
+            added = await tools.rows("place_order", quote_number=addition[0]["quote_number"])
             assert added[0]["order_number"] == order and added[0]["products_in_order"] == 2
+            assert added[0]["order_total"] == addition[0]["order_total"]
 
-            details = await tools.rows("get_order", order_number=order, customer_phone=phone)
+            details = await tools.rows("get_order", order_number=order, customer_phone="9876543210")
             assert {d["sku"] for d in details} == {first["sku"], second["sku"]}
             assert {d["status"] for d in details} == {"placed"}
-            ok, other_phone = await tools.run("get_order", order_number=order, customer_phone="999")
+            ok, other_phone = await tools.run(
+                "get_order", order_number=order, customer_phone="9000000000"
+            )
             assert not ok and other_phone == f"No order {order} for that phone number"
 
             history = await tools.rows("find_customer_orders", customer_phone=sample.customer_phone)
@@ -133,7 +186,7 @@ async def test_the_demo_store_takes_orders_through_its_tools(
             left = (await tools.rows("check_inventory", product=first["sku"]))[0]["quantity"]
             assert left == first["quantity"] - 1
             ok, too_many = await tools.run(
-                "place_order",
+                "quote_order",
                 customer_name="Test Caller",
                 customer_phone=phone,
                 sku=first["sku"],
@@ -141,11 +194,20 @@ async def test_the_demo_store_takes_orders_through_its_tools(
             )
             assert not ok and too_many == f"Only {left} of {first['name']} in stock"
 
-            cancelled = await tools.rows("cancel_order", order_number=order, customer_phone=phone)
+            request = await tools.rows(
+                "prepare_cancellation", order_number=order, customer_phone=phone
+            )
+            cancellation = request[0]["cancellation_number"]
+            ok, too_soon = await tools.run("cancel_order", cancellation_number=cancellation)
+            assert not ok and "has not been confirmed" in too_soon
+            await _age(settings, "cancellation_requests")
+            cancelled = await tools.rows("cancel_order", cancellation_number=cancellation)
             assert cancelled[0]["status"] == "cancelled"
             restocked = (await tools.rows("check_inventory", product=first["sku"]))[0]["quantity"]
             assert restocked == first["quantity"]
-            ok, again = await tools.run("cancel_order", order_number=order, customer_phone=phone)
+            ok, again = await tools.run(
+                "prepare_cancellation", order_number=order, customer_phone=phone
+            )
             assert not ok and again == f"Order {order} is already cancelled and cannot be cancelled"
 
             notice = await tools.rows(
@@ -185,6 +247,22 @@ async def test_the_demo_store_takes_orders_through_its_tools(
     finally:
         await agent_login.close()
 
-    # Running it again rebuilds the store and updates the tools; the agent stays as it is.
+    # Running it again rebuilds the store, updates the tools and republishes the agent with
+    # the demo's prompt and tools, keeping the models someone chose for it.
+    async with clean_db.session() as session:
+        repo = AgentRepository(session, orgs["acme"].id)
+        inventory_agent = await session.scalar(select(Agent).where(Agent.name == AGENT_NAME))
+        assert inventory_agent is not None
+        changed = definition.model_copy(
+            update={"llm": [LlmSpec(provider="groq", model="faster-model")], "prompt": "Edited"}
+        )
+        await repo.save_draft(inventory_agent, changed, expected_revision=None, user_id=owner_id)
     rerun = await set_up(settings, "acme")
-    assert rerun.tools_created == 0 and rerun.tools_updated == 6 and not rerun.agent_created
+    assert rerun.tools_created == 0 and rerun.tools_updated == 8 and not rerun.agent_created
+    async with clean_db.session() as session:
+        inventory_agent = await session.scalar(select(Agent).where(Agent.name == AGENT_NAME))
+        assert inventory_agent is not None and inventory_agent.published_version_id is not None
+        republished = await session.get(AgentVersion, inventory_agent.published_version_id)
+        assert republished is not None and republished.version_number == 2
+    kept = AgentDefinition.model_validate(republished.definition)
+    assert kept.llm[0].model == "faster-model" and kept.prompt != "Edited"

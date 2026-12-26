@@ -27,3 +27,6 @@ next-env.d.ts
 .DS_Store
 .idea/
 .vscode/
+
+# Local logs pasted for debugging
+newlog.*
