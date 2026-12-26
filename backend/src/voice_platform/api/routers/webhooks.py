@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import logging
-
 from fastapi import APIRouter, HTTPException, Request, status
 from livekit import api as lkapi
 
 from voice_platform.api.deps import SessionDep, SettingsDep
 from voice_platform.calls.repository import CallRepository
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 
 
@@ -27,7 +24,7 @@ async def livekit_webhook(request: Request, session: SessionDep, settings: Setti
     except Exception as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid webhook signature") from exc
     if event.event == "room_finished" and event.room.name:
-        # Safety net for agent crashes: the agent normally finalizes the call itself.
-        closed = await CallRepository(session).abandon_room(event.room.name)
-        if closed:
-            logger.warning("Room %s finished without call finalization", event.room.name)
+        # Safety net for agent crashes. The agent finalizes the call itself, usually just after
+        # the room closes, so only record the time here; the housekeeping sweep abandons the
+        # call if no outcome arrives within the finalize grace period.
+        await CallRepository(session).mark_room_finished(event.room.name)

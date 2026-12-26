@@ -52,16 +52,22 @@ backend/src/voice_platform/
    timestamps and latency), tool calls and errors are published on the custom `app.events` topic
    ([protocol.md](protocol.md)), so the console shows exactly what is stored.
 4. **End.** The caller hangs up, or the model calls the built-in `end_call` tool (which says
-   goodbye, waits for the audio to finish, and deletes the room). LiveKit then runs the
+   goodbye, waits for the audio to finish, and deletes the room). If speech recognition fails
+   for good (every connection attempt within `STT_CONNECT_TIMEOUT_SECONDS` x `STT_MAX_RETRIES`
+   failed), the caller can no longer be heard: the controller speaks `AGENT_STT_FAILURE_MESSAGE`
+   and ends the call as `failed`, instead of leaving the caller in silence. LiveKit then runs the
    `on_session_end` hook, which has a 5-minute budget, after the session and recorder have closed.
    The controller uploads the recording, writes the outcome (status, end reason, duration, usage)
    and marks the call `pending` for analysis, then drains the writer.
 5. **Analysis.** The analytics worker claims due calls with `SELECT … FOR UPDATE SKIP LOCKED`,
    sends the transcript to the configured LLM, validates the JSON answer against a strict schema,
    and stores it. Failures retry with exponential backoff, then end as `failed` with the reason.
-6. **Safety nets.** If a worker dies mid-call, LiveKit's `room_finished` webhook marks the call
-   `abandoned`. A periodic sweep closes calls whose caller never joined or that exceeded the
-   maximum duration, and re-queues analyses stuck in `running`.
+6. **Safety nets.** LiveKit's `room_finished` webhook records when the room closed. The agent
+   normally writes the outcome a moment later (it deletes the room on hang-up, then finalizes),
+   so the webhook never decides the status itself. A periodic sweep marks a call `abandoned` if
+   it still has no outcome `CALL_FINALIZE_GRACE_MINUTES` after its room closed (the worker
+   died), if its caller never joined, or if it exceeded the maximum duration; it also re-queues
+   analyses stuck in `running`.
 
 SIP calls follow the same path from step 2. A call without API metadata creates its own row, and
 SIP participants are recorded with `channel = sip`.

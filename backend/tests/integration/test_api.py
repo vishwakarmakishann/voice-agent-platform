@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -235,7 +236,7 @@ async def test_stats(
 # -- webhooks & health --------------------------------------------------------
 
 
-async def test_livekit_webhook_closes_unfinalized_calls(
+async def test_livekit_webhook_records_room_finished(
     app_client: httpx.AsyncClient, users: dict[str, User], settings: ApiSettings, db: Database
 ) -> None:
     async with db.session() as session:
@@ -247,8 +248,6 @@ async def test_livekit_webhook_closes_unfinalized_calls(
             "/api/webhooks/livekit", content=body, headers={"authorization": "bad"}
         )
     ).status_code == 401
-
-    import hashlib
 
     sha = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
     token = (
@@ -264,7 +263,10 @@ async def test_livekit_webhook_closes_unfinalized_calls(
     assert res.status_code == 204
     async with db.session() as session:
         stored = await CallRepository(session).get(call_id)
-    assert stored is not None and stored.status is CallStatus.ABANDONED
+    # The agent finalizes after the room closes; the webhook must not decide the status.
+    assert stored is not None
+    assert stored.status is CallStatus.PENDING
+    assert stored.room_finished_at is not None
 
 
 async def test_health(app_client: httpx.AsyncClient) -> None:

@@ -1,15 +1,28 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from datetime import datetime
 from typing import Any
+from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
-from livekit.agents.voice.events import CloseReason
+from livekit.agents import (
+    DEFAULT_API_CONNECT_OPTIONS,
+    APIConnectionError,
+    SessionConnectOptions,
+    llm,
+)
+from livekit.agents.stt import STTError
+from livekit.agents.voice.events import CloseReason, ErrorEvent
 
 from tests.factories import agent_settings
 from voice_platform.agent.call import _CLOSE_REASON_OUTCOME, CallController, parse_job_metadata
-from voice_platform.enums import CallChannel
+from voice_platform.agent.tools import build_tools, spoken_time
+from voice_platform.enums import CallChannel, CallStatus, EndReason
+from voice_platform.providers import build_pipeline, plugin_modules
 
 
 def test_every_close_reason_has_an_outcome() -> None:
@@ -53,8 +66,6 @@ def test_turn_handling_passes_only_configured_values() -> None:
 
 
 def test_providers_registry_builds_pipeline() -> None:
-    from voice_platform.providers import build_pipeline, plugin_modules
-
     settings = agent_settings()
     pipeline = build_pipeline(settings)
     assert (pipeline.llm_ref.provider, pipeline.llm_ref.model) == ("groq", "test-model")
@@ -62,10 +73,6 @@ def test_providers_registry_builds_pipeline() -> None:
 
 
 def test_fallback_chain_uses_livekit_fallback_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
-    from livekit.agents import llm
-
-    from voice_platform.providers import build_pipeline, plugin_modules
-
     monkeypatch.setenv(
         "LLM_FALLBACKS",
         '[{"provider": "google", "model": "gemini-2.5-flash", "thinking_budget": 0}]',
@@ -79,14 +86,108 @@ def test_fallback_chain_uses_livekit_fallback_adapter(monkeypatch: pytest.Monkey
     assert "livekit.plugins.google" in plugin_modules(settings)
 
 
-def test_current_time_tool_speaks_a_12_hour_clock() -> None:
-    import re
+def test_current_time_is_spoken_on_a_12_hour_clock() -> None:
+    tz = ZoneInfo("Asia/Kolkata")
+    afternoon = datetime(2026, 12, 26, 15, 7, tzinfo=tz)
+    midnight = datetime(2026, 12, 26, 0, 30, tzinfo=tz)
+    assert spoken_time(afternoon, tz) == "Saturday, 26 December 2026, 3:07 PM (Asia/Kolkata)"
+    assert spoken_time(midnight, tz) == "Saturday, 26 December 2026, 12:30 AM (Asia/Kolkata)"
 
-    from voice_platform.agent.tools import build_tools
 
+def test_current_time_tool_is_built_when_enabled() -> None:
     settings = agent_settings(agent_tools="current_time", agent_timezone="Asia/Kolkata")
     (tool,) = build_tools(settings)
-    import asyncio
+    assert isinstance(tool, llm.FunctionTool)
+    assert tool.info.name == "get_current_time"
 
-    text = asyncio.run(tool())  # type: ignore[operator]
-    assert re.search(r", (1[0-2]|[1-9]):[0-5]\d (AM|PM) \(Asia/Kolkata\)$", text), text
+
+# -- speech recognition unavailable ------------------------------------------
+
+STT_FAILURE_MESSAGE = "Sorry, I can't hear you right now."
+
+
+def _live_controller(*, caller_present: bool = True, **overrides: Any) -> CallController:
+    """A controller in the middle of a call, with LiveKit's session and room replaced by mocks."""
+    controller = CallController.__new__(CallController)
+    controller.settings = agent_settings(
+        **{"agent_stt_failure_message": STT_FAILURE_MESSAGE, **overrides}
+    )
+    controller.call_id = uuid.uuid4()
+    controller.writer = MagicMock()
+    controller.session = MagicMock()
+    controller.ctx = MagicMock()
+    controller.ctx.room.remote_participants = {"caller": MagicMock()} if caller_present else {}
+    controller._events = None
+    controller._position = 2
+    controller._caller_identity = "caller"
+    controller._close_reason = None
+    controller._failed_before_start = False
+    controller._stt_failure_task = None
+    return controller
+
+
+def _stt_error(*, recoverable: bool) -> ErrorEvent:
+    error = STTError(
+        timestamp=0.0,
+        label="deepgram",
+        error=APIConnectionError("failed to connect to deepgram"),
+        recoverable=recoverable,
+    )
+    return ErrorEvent(error=error, source=MagicMock())
+
+
+async def test_unrecoverable_stt_error_tells_the_caller_and_ends_the_call() -> None:
+    controller = _live_controller()
+    session = controller.session
+    assert isinstance(session, MagicMock)
+    played = asyncio.get_running_loop().create_future()
+    played.set_result(None)
+    session.say.return_value = played
+
+    controller._on_error(_stt_error(recoverable=False))
+    task = controller._stt_failure_task
+    assert task is not None
+    await task
+
+    session.say.assert_called_once_with(STT_FAILURE_MESSAGE, allow_interruptions=False)
+    session.shutdown.assert_called_once_with()
+    assert controller._final_status() == (CallStatus.FAILED, EndReason.ERROR)
+
+
+async def test_stt_failure_without_message_ends_the_call_silently() -> None:
+    controller = _live_controller(agent_stt_failure_message=None)
+    controller._on_error(_stt_error(recoverable=False))
+    assert controller._stt_failure_task is not None
+    await controller._stt_failure_task
+    session = controller.session
+    assert isinstance(session, MagicMock)
+    session.say.assert_not_called()
+    session.shutdown.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("recoverable", "caller_present"),
+    [(True, True), (False, False)],
+    ids=["retrying", "caller-already-left"],
+)
+def test_stt_errors_that_do_not_end_the_call(recoverable: bool, caller_present: bool) -> None:
+    controller = _live_controller(caller_present=caller_present)
+    controller._on_error(_stt_error(recoverable=recoverable))
+    assert controller._stt_failure_task is None
+    writer = controller.writer
+    assert isinstance(writer, MagicMock)
+    writer.submit.assert_called_once()  # the error is still recorded
+
+
+def test_stt_connection_options_use_sdk_defaults_when_unset() -> None:
+    assert _live_controller()._conn_options_kwargs() == {}
+
+
+def test_stt_connection_options_override_only_configured_values() -> None:
+    kwargs = _live_controller(
+        stt_connect_timeout_seconds=4, stt_max_retries=1
+    )._conn_options_kwargs()
+    options = kwargs["conn_options"]
+    assert isinstance(options, SessionConnectOptions)
+    assert (options.stt_conn_options.timeout, options.stt_conn_options.max_retry) == (4, 1)
+    assert options.stt_conn_options.retry_interval == DEFAULT_API_CONNECT_OPTIONS.retry_interval

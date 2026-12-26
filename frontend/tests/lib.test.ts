@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { fillDays } from "../src/features/analytics/daily-calls";
+import { errorOutcome, errorSourceLabel, groupRepeatedErrors } from "../src/lib/errors";
 import { formatDuration, formatMs, humanize } from "../src/lib/format";
 import { parseAppEvent } from "../src/lib/protocol";
 
@@ -41,5 +42,25 @@ describe("fillDays", () => {
       { day: "2026-12-02", count: 3 },
       { day: "2026-12-03", count: 0 },
     ]);
+  });
+});
+
+describe("errors", () => {
+  const stt = (id: number, recoverable: boolean) => ({ id, source: "stt", message: "failed to connect", recoverable });
+
+  it("groups consecutive identical errors and keeps separate runs apart", () => {
+    const groups = groupRepeatedErrors([stt(1, true), stt(2, false), { ...stt(3, true), source: "llm" }, stt(4, true)]);
+    expect(groups.map((g) => [g.first.id, g.last.id, g.count])).toEqual([
+      [1, 2, 2],
+      [3, 3, 1],
+      [4, 4, 1],
+    ]);
+  });
+
+  it("labels sources and outcomes in plain words", () => {
+    expect(errorSourceLabel("stt")).toBe("Speech recognition");
+    expect(errorSourceLabel("tool_runner")).toBe("Tool runner");
+    expect(errorOutcome(stt(1, true))).toBe("retried");
+    expect(errorOutcome(stt(1, false))).toBe("gave up");
   });
 });

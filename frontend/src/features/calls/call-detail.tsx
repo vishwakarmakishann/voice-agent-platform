@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { Badge, Button, Card, CardHeader, cx, EmptyState, ErrorNotice, Spinner, StatusBadge } from "@/components/ui";
 import { api, type CallDetail, type Schemas, unwrap } from "@/lib/api/client";
+import { errorOutcome, errorSourceLabel, groupRepeatedErrors } from "@/lib/errors";
 import { formatDateTime, formatDuration, formatMs, formatNumber, humanize } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
@@ -259,14 +260,17 @@ function Timeline({ call }: { call: CallDetail }) {
     <div>
       {call.errors.length > 0 && (
         <ul className="space-y-2 border-b border-line px-5 py-4">
-          {call.errors.map((error) => (
-            <li key={error.id} className="rounded-control border border-bad-line bg-bad-subtle px-3 py-2 text-sm">
-              <div className="flex items-center gap-2">
-                <Badge tone={error.recoverable ? "warn" : "bad"}>{error.source.toUpperCase()}</Badge>
-                <span className="text-xs text-ink-3">{formatDateTime(error.created_at)}</span>
-                <span className="text-xs text-ink-3">{error.recoverable ? "recovered" : "not recovered"}</span>
+          {groupRepeatedErrors(call.errors).map(({ first, last, count }) => (
+            <li key={first.id} className="rounded-control border border-bad-line bg-bad-subtle px-3 py-2 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={last.recoverable ? "warn" : "bad"}>{errorSourceLabel(first.source)}</Badge>
+                <span className="text-xs text-ink-3">{formatDateTime(first.created_at)}</span>
+                <span className="text-xs text-ink-3">
+                  {count > 1 && `${count} times · `}
+                  {errorOutcome(last)}
+                </span>
               </div>
-              <p className="mt-1 text-xs break-words text-bad">{error.message}</p>
+              <p className="mt-1 text-xs break-words text-bad">{first.message}</p>
             </li>
           ))}
         </ul>

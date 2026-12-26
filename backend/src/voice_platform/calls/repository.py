@@ -187,29 +187,41 @@ class CallRepository:
             update(Call).where(Call.id == call_id).values(**values, avg_e2e_latency_ms=avg_e2e)
         )
 
-    async def abandon_room(self, room_name: str) -> int:
-        """Close calls in a finished room that the agent never finalized. Returns rows changed."""
-        now = utcnow()
+    async def mark_room_finished(self, room_name: str) -> int:
+        """Record when LiveKit closed the call's room. Returns rows changed.
+
+        The room usually closes moments *before* the agent writes the outcome (the agent deletes
+        the room on hang-up, then finalizes), so this must not decide the call's status itself.
+        """
         changed = await self._update_calls(
             update(Call)
-            .where(Call.room_name == room_name, Call.status.in_(_OPEN_STATUSES))
-            .values(
-                status=CallStatus.ABANDONED,
-                end_reason=EndReason.ABANDONED,
-                ended_at=now,
-                analysis_status=AnalysisStatus.SKIPPED,
-            )
+            .where(Call.room_name == room_name, Call.room_finished_at.is_(None))
+            .values(room_finished_at=utcnow())
         )
         return len(changed)
 
-    async def abandon_stale(self, pending_before: datetime, started_before: datetime) -> int:
-        """Close calls that never started, or ran longer than the maximum call duration."""
+    async def abandon_stale(
+        self,
+        *,
+        pending_before: datetime,
+        started_before: datetime,
+        room_finished_before: datetime,
+    ) -> int:
+        """Close calls the agent will never finalize. Returns rows changed.
+
+        That is: calls whose caller never joined, that ran past the maximum call duration, or
+        whose room finished longer ago than the agent's finalize budget.
+        """
         changed = await self._update_calls(
             update(Call)
             .where(
                 or_(
                     and_(Call.status == CallStatus.PENDING, Call.created_at < pending_before),
                     and_(Call.status == CallStatus.IN_PROGRESS, Call.started_at < started_before),
+                    and_(
+                        Call.status.in_(_OPEN_STATUSES),
+                        Call.room_finished_at < room_finished_before,
+                    ),
                 )
             )
             .values(

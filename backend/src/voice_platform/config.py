@@ -170,6 +170,11 @@ class AgentSettings(_SettingsWithProviderKeys):
     stt_provider: SttProvider
     stt_model: str = Field(min_length=1)
     stt_language: str = Field(min_length=1)
+    # Connection policy of the speech-to-text stream. Unset: the SDK defaults (10 s per attempt,
+    # 3 retries). Once every attempt has failed the caller cannot be heard, and the agent ends
+    # the call (after speaking `agent_stt_failure_message`, if set).
+    stt_connect_timeout_seconds: float | None = Field(default=None, gt=0)
+    stt_max_retries: int | None = Field(default=None, ge=0)
 
     llm_provider: LlmProvider
     llm_model: str = Field(min_length=1)
@@ -187,6 +192,8 @@ class AgentSettings(_SettingsWithProviderKeys):
 
     agent_prompt_file: Path
     agent_greeting: str | None = None
+    # Spoken before the agent ends a call because speech recognition is unavailable.
+    agent_stt_failure_message: str | None = None
     agent_tools: Annotated[list[Literal["end_call", "current_time"]], NoDecode] = Field(
         default_factory=list
     )
@@ -261,6 +268,9 @@ class AnalyticsSettings(_SettingsWithProviderKeys):
     analytics_running_timeout_minutes: int = Field(default=10, ge=1)
     call_pending_timeout_minutes: int = Field(default=15, ge=1)
     call_max_duration_minutes: int = Field(default=120, ge=1)
+    # LiveKit stops the agent's on_session_end hook after 300 s, so after 5 minutes no outcome
+    # can still arrive for a finished room.
+    call_finalize_grace_minutes: int = Field(default=5, ge=1)
 
     @property
     def analytics_llm_spec(self) -> LlmSpec:
