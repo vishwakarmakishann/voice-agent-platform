@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -12,7 +14,7 @@ from cryptography.fernet import Fernet
 from livekit.agents import llm
 from pydantic import SecretStr, ValidationError
 
-from voice_platform.agent.custom_tools import build_custom_tools
+from voice_platform.agent.custom_tools import ToolRun, build_custom_tools
 from voice_platform.tools.arguments import ToolOutcome
 from voice_platform.tools.http import run_http
 from voice_platform.tools.repository import CallTool, ToolSnapshot
@@ -306,7 +308,9 @@ async def test_worker_offers_each_tool_with_its_schema() -> None:
         runtime = ToolRuntime(
             http_client=client, allow_private_networks=False, max_response_bytes=1_000_000
         )
-        built = build_custom_tools([tool, unreadable], secrets=box, runtime=runtime, runs={})
+        built = build_custom_tools(
+            [tool, unreadable], secrets=box, runtime=runtime, runs={}, filler_delay=0.4
+        )
     assert all(isinstance(t, llm.RawFunctionTool) for t in built)
     infos = [t.info for t in built if isinstance(t, llm.RawFunctionTool)]
     assert [i.name for i in infos] == ["lookup_order", "broken"]
@@ -315,3 +319,32 @@ async def test_worker_offers_each_tool_with_its_schema() -> None:
         "description": "Look up an order",
         "parameters": spec().parameters_schema(),
     }
+
+
+@pytest.mark.parametrize(("server_delay", "spoken"), [(0.0, []), (0.3, ["One moment."])])
+async def test_the_filler_is_spoken_only_while_a_tool_is_slow(
+    server_delay: float, spoken: list[str]
+) -> None:
+    async def respond(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(server_delay)
+        return httpx.Response(200, json={"state": "shipped"})
+
+    said: list[str] = []
+    session = SimpleNamespace(say=lambda text, **_: said.append(text))
+    context = SimpleNamespace(session=session, function_call=SimpleNamespace(call_id="c1"))
+    snapshot = ToolSnapshot(uuid.uuid4(), "lookup_order", 1, spec(filler_message="One moment."))
+    runs: dict[str, ToolRun] = {}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        runtime = ToolRuntime(
+            http_client=client, allow_private_networks=False, max_response_bytes=1_000_000
+        )
+        (tool,) = build_custom_tools(
+            [CallTool(snapshot, None)],
+            secrets=SecretBox(None),
+            runtime=runtime,
+            runs=runs,
+            filler_delay=0.1,
+        )
+        assert isinstance(tool, llm.RawFunctionTool)
+        output = await tool({"order_id": "7"}, context)
+    assert output == '{"state":"shipped"}' and said == spoken and "c1" in runs

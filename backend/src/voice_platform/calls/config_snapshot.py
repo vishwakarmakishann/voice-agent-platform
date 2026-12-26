@@ -63,6 +63,9 @@ class CallConfig(_Frozen):
     custom_tools: list[CustomToolConfig] = []  # empty in snapshots recorded before tools existed
     # The organization's settings of the enabled built-in tools (empty: recorded before them).
     builtin_tool_settings: dict[ToolName, BuiltinToolSettings] = {}
+    # When a tool's "say while waiting" line is spoken; None: recorded before it was configurable
+    # (then it was spoken at once).
+    tool_filler_delay_seconds: float | None = None
     timezone: str | None
     recording_enabled: bool
 
@@ -95,6 +98,7 @@ class CallConfig(_Frozen):
             tools=list(d.tools),
             custom_tools=custom_tools or [],
             builtin_tool_settings=builtin_tool_settings or {},
+            tool_filler_delay_seconds=settings.tool_filler_delay_seconds,
             timezone=d.timezone,
             recording_enabled=d.recording_enabled,
         )

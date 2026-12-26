@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 
@@ -28,15 +29,24 @@ def _function_tool(
     secret: ToolSecret | None,
     runtime: ToolRuntime,
     runs: dict[str, ToolRun],
+    filler_delay: float,
 ) -> llm.Tool:
     snapshot = call_tool.snapshot
     spec: AnyToolSpec = snapshot.spec
 
     async def run(raw_arguments: dict[str, object], context: RunContext) -> str:
-        if spec.filler_message:
-            # Spoken while the tool runs; not part of the conversation the model sees.
-            context.session.say(spec.filler_message, add_to_chat_ctx=False)
-        outcome = await runtime.run(spec, secret, dict(raw_arguments))
+        work = asyncio.ensure_future(runtime.run(spec, secret, dict(raw_arguments)))
+        try:
+            if spec.filler_message:
+                done, _ = await asyncio.wait({work}, timeout=filler_delay)
+                if not done:
+                    # Still running: say something rather than leave the caller in silence.
+                    # Not part of the conversation the model sees.
+                    context.session.say(spec.filler_message, add_to_chat_ctx=False)
+            outcome = await work
+        except asyncio.CancelledError:
+            work.cancel()  # the turn was interrupted: stop the tool too, as before
+            raise
         runs[context.function_call.call_id] = ToolRun(outcome.duration_ms, outcome.http_status)
         if not outcome.ok:
             # The model receives this as the tool's error and can tell the caller or retry.
@@ -59,6 +69,7 @@ def build_custom_tools(
     secrets: SecretBox,
     runtime: ToolRuntime,
     runs: dict[str, ToolRun],
+    filler_delay: float,
 ) -> list[llm.Tool]:
     tools = []
     for call_tool in call_tools:
@@ -69,5 +80,5 @@ def build_custom_tools(
             except SecretsUnavailable:
                 # The tool still exists for the model; its calls report missing credentials.
                 logger.exception("Credentials of tool %s cannot be read", call_tool.snapshot.name)
-        tools.append(_function_tool(call_tool, secret, runtime, runs))
+        tools.append(_function_tool(call_tool, secret, runtime, runs, filler_delay))
     return tools

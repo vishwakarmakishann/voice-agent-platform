@@ -216,6 +216,9 @@ class AgentSettings(_SettingsWithProviderKeys):
     # Unset: LiveKit's default (0 in `dev` mode, up to 4 in `start` mode).
     agent_idle_processes: int | None = Field(default=None, ge=0)
     call_finalize_timeout_seconds: float = Field(default=60, gt=0)
+    # A tool's "say while waiting" line is spoken only if the tool is still running after this
+    # long: fast tools answer without it, slow ones are not met with silence. 0: always at once.
+    tool_filler_delay_seconds: float = Field(default=0.4, ge=0, le=10)
 
 
 class AgentSeedSettings(BaseSettings):
