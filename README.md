@@ -90,6 +90,7 @@ SMOKE_EMAIL=you@example.com SMOKE_PASSWORD=... uv run --project backend python s
 | Lint and type checks | `make lint` |
 | Format backend | `make format` |
 | After changing the API | `make openapi` (regenerates the frontend's typed client) |
+| Try it on your phone | `make phone`, over Tailscale (setup in [docs/operations.md](docs/operations.md#testing-on-your-phone)) |
 | New database migration | `cd backend && uv run alembic revision --autogenerate -m "..."` |
 
 CI runs all of the above plus Docker image builds on every pull request.

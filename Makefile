@@ -4,7 +4,7 @@ UV := uv run --project backend
 COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: help setup env migrate dev livekit api agent analytics web user org seed-agent demo-inventory secret-key test test-unit lint format typecheck openapi docker-up docker-dev docker-down docker-user docker-org docker-seed-agent
+.PHONY: help setup env migrate dev livekit api agent analytics web user org seed-agent demo-inventory phone phone-off secret-key test test-unit lint format typecheck openapi docker-up docker-dev docker-down docker-user docker-org docker-seed-agent
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -61,6 +61,12 @@ format: ## Auto-format the backend
 
 demo-inventory: ## Demo store, its tools and an inventory agent: make demo-inventory ORG=default [MODELS_FROM="Default agent"]
 	$(UV) voice-platform demo-inventory --org $(ORG) $(if $(MODELS_FROM),--models-from "$(MODELS_FROM)")
+
+phone: ## Serve the local stack to your own devices over Tailscale (HTTPS); prints the .env lines
+	scripts/with-env.sh scripts/phone-serve.sh
+
+phone-off: ## Stop serving the local stack over Tailscale
+	scripts/phone-serve.sh off
 
 secret-key: ## Print a new key for SECRET_ENCRYPTION_KEY
 	$(UV) voice-platform secret-key

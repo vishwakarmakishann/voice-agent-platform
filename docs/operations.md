@@ -60,6 +60,36 @@ Production checklist:
   to people who need it, and tell callers that calls are recorded (`AGENT_GREETING` is a natural
   place).
 
+## Testing on your phone
+
+Mobile browsers only allow the microphone on HTTPS pages, so the phone reaches the local stack
+through [Tailscale](https://tailscale.com): a private network between your own devices that
+gives this machine an HTTPS address with a valid certificate. Nothing is exposed to the
+internet; only devices signed in to your Tailscale account can open it. The free Personal plan
+is enough (it is for non-commercial use).
+
+One-time setup:
+
+1. Laptop: install Tailscale and sign in (opens a browser):
+   `curl -fsSL https://tailscale.com/install.sh | sh`, then `sudo tailscale up`.
+2. Let your user run `tailscale serve` without sudo: `sudo tailscale set --operator=$USER`.
+3. In the [Tailscale admin console](https://login.tailscale.com/admin/dns), under DNS, keep
+   MagicDNS on and enable HTTPS Certificates.
+4. Phone: install the Tailscale app (App Store or Play Store) and sign in with the same account.
+5. Laptop: `make phone`. It serves the web app at `https://<machine>.<tailnet>.ts.net` and
+   LiveKit at port 8443 of the same name, and prints three lines for `.env`
+   (`WEB_ORIGINS`, `LIVEKIT_PUBLIC_URL`, `LIVEKIT_NODE_IP`). Set them and restart `make dev`.
+
+Then, with Tailscale on, open the printed `https://` address in the phone's browser. The laptop
+can keep using `http://localhost:3000`, as long as Tailscale is running on it (LiveKit is
+reached through the Tailscale address). The serve setting survives restarts; `make phone-off`
+removes it, after which `LIVEKIT_PUBLIC_URL` and `LIVEKIT_NODE_IP` go back to the values in
+`.env.example`.
+
+The first visit to the address takes a few seconds while Tailscale obtains the certificate.
+Over mobile data, audio may go through Tailscale's relays when a direct connection is not
+possible, which adds some delay.
+
 ## Common tasks
 
 | Task | Local | Docker |
