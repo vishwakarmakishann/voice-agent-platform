@@ -65,3 +65,8 @@ class Resolution(StrEnum):
     RESOLVED = "resolved"
     PARTIALLY_RESOLVED = "partially_resolved"
     UNRESOLVED = "unresolved"
+
+
+class AgentVersionStatus(StrEnum):
+    DRAFT = "draft"  # editable; at most one per agent
+    PUBLISHED = "published"  # immutable and numbered

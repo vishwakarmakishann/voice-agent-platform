@@ -9,8 +9,15 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from livekit import api as lkapi
 
+from voice_platform.agent_definitions.repository import AgentRepository
 from voice_platform.api.deps import OrgCtx, OrgManager, SessionDep, SettingsDep, StorageDep
-from voice_platform.api.schemas import CallDetail, CallPage, CallSummary, StartCallResponse
+from voice_platform.api.schemas import (
+    CallDetail,
+    CallPage,
+    CallSummary,
+    StartCallRequest,
+    StartCallResponse,
+)
 from voice_platform.calls.repository import CallFilters, DeletedFilter, OrgCallRepository
 from voice_platform.db.models import Call
 from voice_platform.enums import CallChannel, CallStatus
@@ -18,27 +25,57 @@ from voice_platform.enums import CallChannel, CallStatus
 router = APIRouter(prefix="/api/calls", tags=["calls"])
 
 
+_DERIVED_SUMMARY_FIELDS = {"has_recording", "agent_name"}
+
+
 def _summary_data(call: Call) -> dict[str, object]:
+    """Summary fields of a call loaded with its agent."""
     data = {
-        name: getattr(call, name) for name in CallSummary.model_fields if name != "has_recording"
+        name: getattr(call, name)
+        for name in CallSummary.model_fields
+        if name not in _DERIVED_SUMMARY_FIELDS
     }
     data["has_recording"] = call.recording_key is not None
+    data["agent_name"] = call.agent.name if call.agent else None
     return data
 
 
 @router.post("", response_model=StartCallResponse, status_code=status.HTTP_201_CREATED)
 async def start_call(
-    request: Request, ctx: OrgCtx, session: SessionDep, settings: SettingsDep
+    body: StartCallRequest,
+    request: Request,
+    ctx: OrgCtx,
+    session: SessionDep,
+    settings: SettingsDep,
 ) -> StartCallResponse:
-    """Create a call and a LiveKit token for a new, private room with the agent dispatched to it."""
+    """Create a call and a LiveKit token for a new, private room with the agent dispatched to it.
+
+    Calls use the agent's published version; owners and admins can test its draft instead."""
     user = ctx.user
     request.app.state.call_limiter.check(str(user.id))
+    agents = AgentRepository(session, ctx.organization.id)
+    agent = await agents.get(body.agent_id)
+    if agent is None or agent.archived_at is not None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+    if body.draft:
+        if not ctx.can_manage:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only owners and admins can test drafts")
+        version = await agents.draft(agent)
+        missing = "This agent has no draft to test"
+    else:
+        version = await agents.published(agent)
+        missing = "Publish this agent before calling it"
+    if version is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, missing)
     room_name = f"call-{uuid.uuid4()}"
-    call = await OrgCallRepository(session, ctx.organization.id).create_web_call(room_name, user.id)
+    call = await OrgCallRepository(session, ctx.organization.id).create_web_call(
+        room_name, user.id, agent_id=agent.id, agent_version_id=version.id
+    )
     metadata = json.dumps(
         {
             "call_id": str(call.id),
             "organization_id": str(ctx.organization.id),
+            "agent_version_id": str(version.id),
             "channel": CallChannel.WEB.value,
         }
     )
@@ -78,6 +115,7 @@ async def list_calls(
     created_from: datetime | None = None,
     created_to: datetime | None = None,
     has_errors: bool = False,
+    agent_id: uuid.UUID | None = None,
     deleted: DeletedFilter = "exclude",
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
@@ -90,6 +128,7 @@ async def list_calls(
         created_to=created_to,
         has_errors=has_errors,
         deleted=deleted,
+        agent_id=agent_id,
     )
     try:
         rows, next_cursor = await OrgCallRepository(session, ctx.organization.id).list_calls(
@@ -108,8 +147,14 @@ async def get_call(call_id: uuid.UUID, ctx: OrgCtx, session: SessionDep) -> Call
     if detail is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")
     call = detail.call
-    data = {name: getattr(call, name) for name in CallDetail.model_fields if hasattr(call, name)}
+    data = _summary_data(call)
     data.update(
+        {name: getattr(call, name) for name in CallDetail.model_fields if hasattr(call, name)}
+    )
+    version = call.agent_version
+    data.update(
+        agent_version_number=version.version_number if version else None,
+        agent_version_status=version.status if version else None,
         has_recording=call.recording_key is not None,
         turns=detail.turns,
         tool_calls=detail.tool_calls,

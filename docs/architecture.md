@@ -29,6 +29,8 @@ backend/src/voice_platform/
 ├── auth/              # Argon2 password hashing, server-side sessions
 ├── storage/           # recording storage interface
 ├── providers/         # STT/LLM/TTS registry: provider name -> builder
+├── agent_definitions/ # what an agent is (AgentDefinition) and its versions (draft/published)
+├── organizations/     # organizations, memberships and their rules
 ├── agent/             # LiveKit worker, CallController, ordered DB writer, tools, prompt
 ├── analytics/         # analysis prompt, result schema, queue worker
 ├── api/               # FastAPI app, routers, schemas, rate limiting
@@ -37,13 +39,17 @@ backend/src/voice_platform/
 
 ## Life of a web call
 
-1. **Start.** The console calls `POST /api/calls`. The API creates a `calls` row (`pending`), picks
-   a unique room name, and returns a short-lived LiveKit token. The token's room configuration
-   dispatches the agent **by name** with `{"call_id": ...}` as metadata. Neither the browser nor
+1. **Start.** The console calls `POST /api/calls` with the agent to call. The API resolves the
+   agent's published version (or its draft, for an owner's or admin's test call), creates a
+   `calls` row (`pending`), picks a unique room name, and returns a short-lived LiveKit token. The
+   token's room configuration dispatches the agent worker **by name** with the call, organization
+   and agent version as metadata. Neither the browser nor
    anyone else chooses the room or identity.
 2. **Join.** The browser joins the room. LiveKit dispatches a job to an agent worker, which starts
    a `CallController` in a fresh child process.
-3. **Conversation.** The controller builds the pipeline from settings, starts an `AgentSession`
+3. **Conversation.** The controller loads the agent version (checked against the call's
+   organization), builds the pipeline from its definition with the worker's provider keys,
+   records the configuration snapshot, starts an `AgentSession`
    with LiveKit's built-in recorder, and listens to session events. Turns (with LiveKit's
    per-message latency metrics), tool calls and errors are queued to `CallWriter`, which applies
    them **in order**, each in its own transaction, without ever blocking the audio path.
@@ -86,6 +92,10 @@ SIP participants are recorded with `channel = sip`.
   with fallbacks, turn handling, tools, greeting; never secrets), stored once per distinct
   configuration and organization (`content_hash`); `calls.config_snapshot_id` points to it.
 - `organizations`, `organization_members`: tenants and per-organization roles.
+- `agents`, `agent_versions`: an organization's agents. Each agent has at most one editable
+  draft and immutable, numbered published versions; `agents.published_version_id` is what calls
+  use. Versions store an `AgentDefinition` (JSONB, validated before it is stored). Calls record
+  `agent_id` and `agent_version_id`.
 
 Enumerations are `VARCHAR` with `CHECK` constraints. All timestamps are `timestamptz`.
 
@@ -120,6 +130,9 @@ Enumerations are `VARCHAR` with `CHECK` constraints. All timestamps are `timesta
 | One Python package for api, agent and analytics | No duplicated models or queries, and no internal service contract to version. |
 | Postgres as the analytics queue | Retries, backoff and multi-worker safety without adding Redis or Celery. |
 | LiveKit built-ins over custom code | Built-in transcription and chat streams, the recorder, `EndCallTool`, explicit dispatch and per-message metrics: less code, maintained upstream. The SDK is pinned to `>=1.9.7,<1.10` because the recorder's file location is read from the session directory. |
-| The language model is configuration, not code | `LLM_PROVIDER`/`LLM_MODEL` (plus optional Gemini thinking options and an ordered `LLM_FALLBACKS` chain via LiveKit's `FallbackAdapter`). The pipeline is tuned independently of the model; provider errors are surfaced, and the model that actually answered is recorded per call. |
+| Models are agent configuration, not code | Each agent version names its STT, LLM (with an ordered fallback chain via LiveKit's `FallbackAdapter` and optional Gemini thinking options) and TTS models; only providers with a configured key can be chosen. The pipeline is tuned independently of the model; provider errors are surfaced, and the model that actually answered is recorded per call. |
+| Model lists are live | The agent editor's model, voice and language dropdowns come from the providers' own model APIs (Deepgram `/v1/models`, Groq `/models`, Gemini `models.list`), filtered by reported capability (live streaming, text in and out, content generation, thinking support), never by name, and cached by the API (`MODEL_CATALOG_TTL_SECONDS`). Unlisted models can still be typed. |
+| No hidden cloud dependencies | LiveKit Agents' defaults depend on the run mode (`dev` uses LiveKit Cloud's turn detector and adaptive interruptions). With `LIVEKIT_CLOUD_INFERENCE=false` (self-hosted), unset turn handling explicitly means the local turn-detector model and voice-activity interruptions, and cloud-only choices are refused when an agent is saved. The setting is recorded in each call's configuration snapshot. |
+| Agents are versioned | Editing never changes what live calls use: a draft is tested from the console, then published as a numbered, immutable version. Every call records its agent version and a snapshot of the exact configuration. |
 | Settings validated at startup | A missing key or unknown provider stops the process at boot, not in the middle of a call. |
 | Typed frontend client generated from OpenAPI | The backend is the single source of truth; CI fails if the generated schema is stale. |

@@ -11,6 +11,7 @@ from typing import Any
 
 from livekit.agents import llm, stt, tts
 
+from voice_platform.agent_definitions.definition import AgentDefinition
 from voice_platform.config import AgentSettings, LlmSpec
 
 
@@ -86,38 +87,39 @@ class Pipeline:
     tts_ref: ModelRef
 
 
-def _build_llm_chain(settings: AgentSettings) -> llm.LLM:
-    models = [build_llm(spec, settings.key_for(spec.provider)) for spec in settings.llm_chain]
+def _build_llm_chain(definition: AgentDefinition, settings: AgentSettings) -> llm.LLM:
+    models = [build_llm(spec, settings.key_for(spec.provider)) for spec in definition.llm]
     if len(models) == 1:
         return models[0]
     options: dict[str, Any] = {}
-    if settings.llm_attempt_timeout_seconds is not None:
-        options["attempt_timeout"] = settings.llm_attempt_timeout_seconds
+    if definition.llm_attempt_timeout_seconds is not None:
+        options["attempt_timeout"] = definition.llm_attempt_timeout_seconds
     return llm.FallbackAdapter(models, **options)
 
 
-def build_pipeline(settings: AgentSettings) -> Pipeline:
+def build_pipeline(definition: AgentDefinition, settings: AgentSettings) -> Pipeline:
+    """The agent's models, authenticated with the worker's provider keys."""
+    missing = sorted(definition.providers - settings.configured_providers)
+    if missing:
+        raise ValueError(f"No API key configured for provider(s): {', '.join(missing)}")
+    stt_choice, tts_choice, primary = definition.stt, definition.tts, definition.llm[0]
     return Pipeline(
-        stt=STT_BUILDERS[settings.stt_provider](
-            settings.stt_model, settings.stt_language, settings.key_for(settings.stt_provider)
+        stt=STT_BUILDERS[stt_choice.provider](
+            stt_choice.model, stt_choice.language, settings.key_for(stt_choice.provider)
         ),
-        llm=_build_llm_chain(settings),
-        tts=TTS_BUILDERS[settings.tts_provider](
-            settings.tts_model, settings.key_for(settings.tts_provider)
+        llm=_build_llm_chain(definition, settings),
+        tts=TTS_BUILDERS[tts_choice.provider](
+            tts_choice.model, settings.key_for(tts_choice.provider)
         ),
-        stt_ref=ModelRef(settings.stt_provider, settings.stt_model),
+        stt_ref=ModelRef(stt_choice.provider, stt_choice.model),
         # The primary model. The model that actually answered is recorded when the call ends,
         # from LiveKit's usage report (it differs when a fallback model was used).
-        llm_ref=ModelRef(settings.llm_provider, settings.llm_model),
-        tts_ref=ModelRef(settings.tts_provider, settings.tts_model),
+        llm_ref=ModelRef(primary.provider, primary.model),
+        tts_ref=ModelRef(tts_choice.provider, tts_choice.model),
     )
 
 
 def plugin_modules(settings: AgentSettings) -> list[str]:
-    """Modules to preload in the worker for the configured providers only."""
-    providers = {
-        settings.stt_provider,
-        settings.tts_provider,
-        *(spec.provider for spec in settings.llm_chain),
-    }
-    return sorted(PLUGIN_MODULES[p] for p in providers)
+    """Plugins to preload in the worker: those of every provider with a configured key, since
+    any agent version may use any of them."""
+    return sorted(PLUGIN_MODULES[p] for p in settings.configured_providers)

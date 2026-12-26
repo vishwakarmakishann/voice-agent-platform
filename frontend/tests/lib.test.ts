@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { fillDays } from "../src/features/analytics/daily-calls";
 import { errorOutcome, errorSourceLabel, groupRepeatedErrors } from "../src/lib/errors";
-import { formatDuration, formatMs, humanize } from "../src/lib/format";
+import { formatDuration, formatMs, formatTimeOfDay, humanize } from "../src/lib/format";
 import { parseAppEvent } from "../src/lib/protocol";
 import { slugify } from "../src/lib/slug";
 
@@ -73,5 +73,12 @@ describe("slugify", () => {
     expect(slugify("---")).toBe("");
     expect(slugify("a".repeat(70))).toHaveLength(63);
     expect(slugify(`${"a".repeat(62)} b`)).toBe("a".repeat(62));
+  });
+});
+
+describe("formatTimeOfDay", () => {
+  it("shows the local time of day on a 24-hour clock with seconds", () => {
+    expect(formatTimeOfDay(new Date(2026, 11, 26, 13, 16, 5).getTime())).toBe("13:16:05");
+    expect(formatTimeOfDay(new Date(2026, 11, 26, 0, 7, 9).getTime())).toBe("00:07:09");
   });
 });

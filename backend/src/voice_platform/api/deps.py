@@ -15,6 +15,7 @@ from voice_platform.db.engine import Database
 from voice_platform.db.models import Organization, User, UserSession
 from voice_platform.enums import MemberRole
 from voice_platform.organizations.repository import OrganizationRepository
+from voice_platform.providers.catalog import ModelCatalog
 from voice_platform.storage import Storage
 
 # The dashboard reacts to this exact detail by asking the user to pick an organization.
@@ -29,6 +30,11 @@ def get_settings(request: Request) -> ApiSettings:
 def get_database(request: Request) -> Database:
     db: Database = request.app.state.db
     return db
+
+
+def get_model_catalog(request: Request) -> ModelCatalog:
+    catalog: ModelCatalog = request.app.state.model_catalog
+    return catalog
 
 
 def get_storage(request: Request) -> Storage:
@@ -111,6 +117,7 @@ def client_ip(request: Request, settings: ApiSettings) -> str:
 SettingsDep = Annotated[ApiSettings, Depends(get_settings)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 StorageDep = Annotated[Storage, Depends(get_storage)]
+CatalogDep = Annotated[ModelCatalog, Depends(get_model_catalog)]
 CurrentSession = Annotated[UserSession, Depends(get_user_session)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 OrgCtx = Annotated[OrgContext, Depends(get_org_context)]

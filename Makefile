@@ -4,7 +4,7 @@ UV := uv run --project backend
 COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: help setup env migrate dev livekit api agent analytics web user org test test-unit lint format typecheck openapi docker-up docker-dev docker-down docker-user docker-org
+.PHONY: help setup env migrate dev livekit api agent analytics web user org seed-agent test test-unit lint format typecheck openapi docker-up docker-dev docker-down docker-user docker-org docker-seed-agent
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -42,6 +42,9 @@ user: ## Create a platform admin: make user EMAIL=you@example.com
 org: ## Create an organization: make org NAME="Acme" SLUG=acme OWNER=you@example.com
 	$(UV) voice-platform create-org --name "$(NAME)" --slug $(SLUG) --owner $(OWNER)
 
+seed-agent: ## Create an organization's first agent from .env: make seed-agent ORG=acme NAME="Support agent"
+	$(UV) voice-platform create-agent --org $(ORG) --name "$(NAME)"
+
 # --- Quality ------------------------------------------------------------------------------------
 
 test: ## Run all tests (backend integration tests need TEST_DATABASE_URL)
@@ -74,3 +77,6 @@ docker-user: ## Create a platform admin in Docker: make docker-user EMAIL=you@ex
 
 docker-org: ## Create an organization in Docker: make docker-org NAME="Acme" SLUG=acme OWNER=you@example.com
 	$(COMPOSE) run --rm api create-org --name "$(NAME)" --slug $(SLUG) --owner $(OWNER)
+
+docker-seed-agent: ## Create an organization's first agent in Docker: make docker-seed-agent ORG=acme NAME="Support agent"
+	$(COMPOSE) run --rm api create-agent --org $(ORG) --name "$(NAME)"

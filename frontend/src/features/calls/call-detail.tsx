@@ -8,7 +8,7 @@ import { useAuth } from "@/components/auth-provider";
 import { Badge, Button, Card, CardHeader, cx, EmptyState, ErrorNotice, Spinner, StatusBadge } from "@/components/ui";
 import { api, type CallDetail, type Schemas, unwrap } from "@/lib/api/client";
 import { errorOutcome, errorSourceLabel, groupRepeatedErrors } from "@/lib/errors";
-import { formatDateTime, formatDuration, formatMs, formatNumber, humanize } from "@/lib/format";
+import { formatDateTime, formatDuration, formatMs, formatNumber, formatTimeOfDay, humanize } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
 import { RecordingPlayer } from "./recording-player";
@@ -32,6 +32,13 @@ export function CallDetailView({ callId }: { callId: string }) {
       {call.data && <CallBody call={call.data} onChange={call.reload} />}
     </div>
   );
+}
+
+/** Which version of its agent the call used. */
+function agentVersionLabel(call: CallDetail): string {
+  if (call.agent_version_status === "published") return `version ${call.agent_version_number}`;
+  if (call.agent_version_status === "draft") return "draft test";
+  return "discarded draft";
 }
 
 function CopyId({ id }: { id: string }) {
@@ -92,6 +99,15 @@ function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }
               {call.deleted_at && <Badge tone="bad">Deleted</Badge>}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-ink-3">
+              {call.agent_id && call.agent_name && (
+                <>
+                  <Link href={`/agents/${call.agent_id}`} className="font-medium text-ink-2 hover:text-accent">
+                    {call.agent_name}
+                  </Link>
+                  <span>{agentVersionLabel(call)}</span>
+                  <span aria-hidden>·</span>
+                </>
+              )}
               {call.end_reason && <span>{humanize(call.end_reason)}</span>}
               {call.end_reason && <span aria-hidden>·</span>}
               <CopyId id={call.id} />
@@ -255,6 +271,24 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
   );
 }
 
+/** When a turn was spoken (time of day) and how far into the call (matches the recording). */
+function TurnTime({ startedAt, offsetMs }: { startedAt: string | null; offsetMs: number | null }) {
+  if (offsetMs == null) return <span className="w-16 shrink-0" />;
+  const spokenAt = startedAt ? Date.parse(startedAt) + offsetMs : null;
+  return (
+    <span className="w-16 shrink-0 pt-0.5 font-mono text-xs leading-tight">
+      {spokenAt != null && (
+        <time dateTime={new Date(spokenAt).toISOString()} className="block text-ink-2">
+          {formatTimeOfDay(spokenAt)}
+        </time>
+      )}
+      <span className="block text-ink-4" title="Time into the call (same as the recording)">
+        {formatDuration(offsetMs)}
+      </span>
+    </span>
+  );
+}
+
 function Timeline({ call }: { call: CallDetail }) {
   return (
     <div>
@@ -281,9 +315,7 @@ function Timeline({ call }: { call: CallDetail }) {
         <ol className="divide-y divide-line">
           {call.turns.map((turn) => (
             <li key={turn.position} className="flex gap-4 px-5 py-4">
-              <span className="w-12 shrink-0 pt-0.5 font-mono text-xs text-ink-4">
-                {turn.offset_ms != null ? formatDuration(turn.offset_ms) : ""}
-              </span>
+              <TurnTime startedAt={call.started_at} offsetMs={turn.offset_ms} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className={cx("text-xs font-semibold uppercase", turn.role === "user" ? "text-accent" : "text-ink-3")}>
@@ -454,6 +486,7 @@ function Configuration({ call }: { call: CallDetail }) {
     ["Speech-to-text used", joined(call.stt_provider, call.stt_model)],
     ["Language model that answered", joined(call.llm_provider, call.llm_model)],
     ["Text-to-speech used", joined(call.tts_provider, call.tts_model)],
+    ["Agent", call.agent_name ? `${call.agent_name} · ${agentVersionLabel(call)}` : "—"],
     ["Channel", humanize(call.channel)],
     ["Participant", call.participant_identity ?? "—"],
     ["Room", call.room_name],

@@ -1,12 +1,16 @@
-"""Settings builders for tests. `_env_file=None` keeps a developer's .env out of the tests."""
+"""Settings and agent builders for tests.
+
+`_env_file=None` keeps a developer's .env out of the tests.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
+from voice_platform.agent_definitions.definition import AgentDefinition
 from voice_platform.calls.config_snapshot import CallConfig
-from voice_platform.config import AgentSettings, AnalyticsSettings, ApiSettings
+from voice_platform.config import AgentSeedSettings, AgentSettings, AnalyticsSettings, ApiSettings
 
 PROMPT_FILE = Path(__file__).resolve().parents[1] / "src/voice_platform/agent/prompts/default.md"
 
@@ -25,14 +29,21 @@ def api_settings(**overrides: Any) -> ApiSettings:
         **COMMON,
         "livekit_public_url": "ws://localhost:7880",
         "web_origins": "http://localhost:3000",
+        # Agents may use only providers with a key: deepgram and groq here, not google.
+        "deepgram_api_key": "dg",
+        "groq_api_key": "gq",
         **overrides,
     }
     return ApiSettings(_env_file=None, **values)
 
 
 def agent_settings(**overrides: Any) -> AgentSettings:
+    values = {**COMMON, "deepgram_api_key": "dg", "groq_api_key": "gq", **overrides}
+    return AgentSettings(_env_file=None, **values)
+
+
+def seed_settings(**overrides: Any) -> AgentSeedSettings:
     values = {
-        **COMMON,
         "stt_provider": "deepgram",
         "stt_model": "nova-3",
         "stt_language": "en",
@@ -40,12 +51,21 @@ def agent_settings(**overrides: Any) -> AgentSettings:
         "llm_model": "test-model",
         "tts_provider": "deepgram",
         "tts_model": "aura-2-test",
-        "deepgram_api_key": "dg",
-        "groq_api_key": "gq",
         "agent_prompt_file": str(PROMPT_FILE),
         **overrides,
     }
-    return AgentSettings(_env_file=None, **values)
+    return AgentSeedSettings(_env_file=None, **values)
+
+
+def agent_definition(**overrides: Any) -> AgentDefinition:
+    values: dict[str, Any] = {
+        "prompt": "You are a test agent.",
+        "stt": {"provider": "deepgram", "model": "nova-3", "language": "en"},
+        "llm": [{"provider": "groq", "model": "test-model"}],
+        "tts": {"provider": "deepgram", "model": "aura-2-test"},
+        **overrides,
+    }
+    return AgentDefinition.model_validate(values)
 
 
 def analytics_settings(**overrides: Any) -> AnalyticsSettings:
@@ -60,4 +80,7 @@ def analytics_settings(**overrides: Any) -> AnalyticsSettings:
 
 
 def call_config(prompt: str = "You are a test agent.", **overrides: Any) -> CallConfig:
-    return CallConfig.from_settings(agent_settings(**overrides), prompt)
+    """The snapshot of a test agent definition (`overrides` are definition fields)."""
+    return CallConfig.from_definition(
+        agent_definition(prompt=prompt, **overrides), agent_settings()
+    )

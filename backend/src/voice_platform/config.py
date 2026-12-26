@@ -14,7 +14,6 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, Self
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -93,6 +92,10 @@ class CommonSettings(BaseSettings):
     livekit_api_key: str
     livekit_api_secret: SecretStr
     agent_name: str = Field(min_length=1)
+    # Whether LiveKit Cloud inference (the cloud turn detector, adaptive interruptions) can be
+    # used. Off for self-hosted LiveKit: unset turn handling then means the local turn-detector
+    # model and voice-activity interruptions, in every run mode.
+    livekit_cloud_inference: bool = False
 
     storage_backend: Literal["local"] = "local"
     storage_local_dir: Path
@@ -124,8 +127,31 @@ class CommonSettings(BaseSettings):
         return self
 
 
-class ApiSettings(CommonSettings):
-    """HTTP API process."""
+class _SettingsWithProviderKeys(CommonSettings):
+    """Adds model-provider API keys. Only the selected providers' keys are required."""
+
+    deepgram_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
+    google_api_key: SecretStr | None = None
+
+    def key_for(self, provider: str) -> str:
+        value: SecretStr | None = getattr(self, f"{provider}_api_key", None)
+        if value is None or not value.get_secret_value():
+            raise ValueError(f"{provider.upper()}_API_KEY is required for provider '{provider}'")
+        return value.get_secret_value()
+
+    @property
+    def configured_providers(self) -> frozenset[str]:
+        """Providers whose API key is set: the only ones an agent can use."""
+        return frozenset(
+            provider
+            for provider in ("deepgram", "groq", "google")
+            if (key := getattr(self, f"{provider}_api_key")) is not None and key.get_secret_value()
+        )
+
+
+class ApiSettings(_SettingsWithProviderKeys):
+    """HTTP API process. It reads provider keys only to know which providers agents may use."""
 
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
@@ -140,6 +166,9 @@ class ApiSettings(CommonSettings):
     # Trust the first X-Forwarded-For hop for client IPs (only when the API is reachable solely
     # through the web proxy, as in both supported deployments).
     trust_forwarded_for: bool = False
+    # Model lists shown in the agent editor are fetched live from the providers and cached.
+    model_catalog_ttl_seconds: int = Field(default=900, ge=0)
+    model_catalog_timeout_seconds: float = Field(default=10, gt=0)
 
     _split_origins = field_validator("web_origins", mode="before")(_split_csv)
 
@@ -150,41 +179,44 @@ class ApiSettings(CommonSettings):
         return self.is_production
 
 
-class _SettingsWithProviderKeys(CommonSettings):
-    """Adds model-provider API keys. Only the selected providers' keys are required."""
-
-    deepgram_api_key: SecretStr | None = None
-    groq_api_key: SecretStr | None = None
-    google_api_key: SecretStr | None = None
-
-    def key_for(self, provider: str) -> str:
-        value: SecretStr | None = getattr(self, f"{provider}_api_key", None)
-        if value is None or not value.get_secret_value():
-            raise ValueError(f"{provider.upper()}_API_KEY is required for provider '{provider}'")
-        return value.get_secret_value()
-
-
 class AgentSettings(_SettingsWithProviderKeys):
-    """Voice agent worker process."""
+    """Voice agent worker process. What an agent says and which models it uses come from its
+    published version in the database (see agents/definition.py), not from here."""
+
+    # Connection policy of the speech-to-text stream. Unset: the SDK defaults (10 s per attempt,
+    # 3 retries). Once every attempt has failed the caller cannot be heard, and the agent ends
+    # the call (after speaking the agent's STT failure message, if it has one).
+    stt_connect_timeout_seconds: float | None = Field(default=None, gt=0)
+    stt_max_retries: int | None = Field(default=None, ge=0)
+
+    agent_metrics_port: int | None = Field(default=None, ge=1, le=65535)
+    # Job processes kept started and ready, so a new call does not wait for one to spawn.
+    # Unset: LiveKit's default (0 in `dev` mode, up to 4 in `start` mode).
+    agent_idle_processes: int | None = Field(default=None, ge=0)
+    call_finalize_timeout_seconds: float = Field(default=60, gt=0)
+
+
+class AgentSeedSettings(BaseSettings):
+    """The variables `voice-platform create-agent` turns into an organization's first agent.
+
+    Used once per organization; afterwards the agent is edited in the dashboard.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=_ENV_FILE, env_file_encoding="utf-8", extra="ignore", case_sensitive=False
+    )
 
     stt_provider: SttProvider
     stt_model: str = Field(min_length=1)
     stt_language: str = Field(min_length=1)
-    # Connection policy of the speech-to-text stream. Unset: the SDK defaults (10 s per attempt,
-    # 3 retries). Once every attempt has failed the caller cannot be heard, and the agent ends
-    # the call (after speaking `agent_stt_failure_message`, if set).
-    stt_connect_timeout_seconds: float | None = Field(default=None, gt=0)
-    stt_max_retries: int | None = Field(default=None, ge=0)
 
     llm_provider: LlmProvider
     llm_model: str = Field(min_length=1)
     llm_temperature: float | None = Field(default=None, ge=0, le=2)
     llm_thinking_level: ThinkingLevel | None = None
     llm_thinking_budget: int | None = Field(default=None, ge=0)
-    # Tried in order when the primary model errors or times out (LiveKit FallbackAdapter).
-    # JSON list of objects with the LlmSpec fields.
+    # Tried in order when the primary model errors or times out. JSON list of LlmSpec objects.
     llm_fallbacks: list[LlmSpec] = Field(default_factory=list)
-    # Per-model attempt timeout for the fallback chain. Unset: the SDK default.
     llm_attempt_timeout_seconds: float | None = Field(default=None, gt=0)
 
     tts_provider: TtsProvider
@@ -192,14 +224,12 @@ class AgentSettings(_SettingsWithProviderKeys):
 
     agent_prompt_file: Path
     agent_greeting: str | None = None
-    # Spoken before the agent ends a call because speech recognition is unavailable.
     agent_stt_failure_message: str | None = None
     agent_tools: Annotated[list[Literal["end_call", "current_time"]], NoDecode] = Field(
         default_factory=list
     )
     agent_timezone: str | None = None
 
-    # Turn handling. Unset values use the LiveKit Agents SDK defaults.
     turn_detection: Literal["vad", "stt"] | None = None
     endpointing_min_delay: float | None = Field(default=None, ge=0)
     endpointing_max_delay: float | None = Field(default=None, ge=0)
@@ -208,49 +238,26 @@ class AgentSettings(_SettingsWithProviderKeys):
     preemptive_generation: bool | None = None
 
     recording_enabled: bool = True
-    agent_metrics_port: int | None = Field(default=None, ge=1, le=65535)
-    # Job processes kept started and ready, so a new call does not wait for one to spawn.
-    # Unset: LiveKit's default (0 in `dev` mode, up to 4 in `start` mode).
-    agent_idle_processes: int | None = Field(default=None, ge=0)
-    call_finalize_timeout_seconds: float = Field(default=60, gt=0)
 
     _split_tools = field_validator("agent_tools", mode="before")(_split_csv)
     _resolve_prompt = field_validator("agent_prompt_file", mode="before")(_from_repo_root)
 
     @property
-    def llm_spec(self) -> LlmSpec:
-        return LlmSpec(
+    def llm_chain(self) -> list[LlmSpec]:
+        """The primary model followed by its fallbacks."""
+        primary = LlmSpec(
             provider=self.llm_provider,
             model=self.llm_model,
             temperature=self.llm_temperature,
             thinking_level=self.llm_thinking_level,
             thinking_budget=self.llm_thinking_budget,
         )
-
-    @property
-    def llm_chain(self) -> list[LlmSpec]:
-        """The primary model followed by its fallbacks."""
-        return [self.llm_spec, *self.llm_fallbacks]
+        return [primary, *self.llm_fallbacks]
 
     @model_validator(mode="after")
-    def _check_agent(self) -> Self:
-        _ = self.llm_spec  # validates the primary model's options
-        providers = {
-            self.stt_provider,
-            self.tts_provider,
-            *(spec.provider for spec in self.llm_chain),
-        }
-        for provider in providers:
-            self.key_for(provider)
+    def _check_prompt_file(self) -> Self:
         if not self.agent_prompt_file.is_file():
             raise ValueError(f"AGENT_PROMPT_FILE does not exist: {self.agent_prompt_file}")
-        if "current_time" in self.agent_tools:
-            if not self.agent_timezone:
-                raise ValueError("AGENT_TIMEZONE is required when the current_time tool is enabled")
-            try:
-                ZoneInfo(self.agent_timezone)
-            except ZoneInfoNotFoundError as exc:
-                raise ValueError(f"Unknown AGENT_TIMEZONE '{self.agent_timezone}'") from exc
         return self
 
 

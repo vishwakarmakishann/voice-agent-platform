@@ -4,6 +4,7 @@ import { useConnectionState } from "@livekit/components-react";
 import { ConnectionState } from "livekit-client";
 import {
   BarChart3,
+  Bot,
   Building2,
   KeyRound,
   LogOut,
@@ -31,7 +32,14 @@ type Audience = "member" | "manager" | "platform";
 type NavGroup = { title: string; items: NavItem[]; audience: Audience };
 
 const NAV: NavGroup[] = [
-  { title: "Agent", audience: "member", items: [{ href: "/console", label: "Voice Console", icon: Mic }] },
+  {
+    title: "Agent",
+    audience: "member",
+    items: [
+      { href: "/console", label: "Voice Console", icon: Mic },
+      { href: "/agents", label: "Agents", icon: Bot },
+    ],
+  },
   {
     title: "Data & logs",
     audience: "member",
@@ -50,12 +58,14 @@ const NAV: NavGroup[] = [
 ];
 
 /** Pages that show an organization's data, so they need an active organization. */
-const ORGANIZATION_PAGES = ["/console", "/calls", "/analytics", "/members"];
+const ORGANIZATION_PAGES = ["/console", "/agents", "/calls", "/analytics", "/members"];
 
 const SIDEBAR_KEY = "vp.sidebar-collapsed";
 
 function pageTitle(pathname: string): string {
   if (pathname.startsWith("/calls/")) return "Call Details";
+  if (pathname === "/agents/new") return "New agent";
+  if (pathname.startsWith("/agents/")) return "Agent";
   if (pathname === "/account") return "Account";
   for (const group of NAV) {
     for (const item of group.items) if (pathname === item.href) return item.label;

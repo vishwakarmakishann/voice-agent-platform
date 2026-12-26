@@ -4,7 +4,7 @@ import { LiveKitRoom, RoomAudioRenderer, useDataChannel } from "@livekit/compone
 import { ConnectionError, ConnectionErrorReason, Room } from "livekit-client";
 import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
 
-import { api, type Schemas, unwrap } from "@/lib/api/client";
+import { api, type Schemas, type StartCallRequest, unwrap } from "@/lib/api/client";
 import { type AppEvent, APP_EVENTS_TOPIC, parseAppEvent } from "@/lib/protocol";
 
 import type { LoggedEvent } from "./conversation";
@@ -32,7 +32,7 @@ type CallContextValue = {
   /** Events of the current call. Kept here so they survive page changes and the end of the call. */
   events: LoggedEvent[];
   error: Error | null;
-  start: () => Promise<void>;
+  start: (request: StartCallRequest) => Promise<void>;
   clearError: () => void;
 };
 
@@ -66,11 +66,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const [events, setEvents] = useState<LoggedEvent[]>([]);
   const [error, setError] = useState<Error | null>(null);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (request: StartCallRequest) => {
     setError(null);
     setPhase("starting");
     try {
-      const next = unwrap(await api.POST("/api/calls"));
+      const next = unwrap(await api.POST("/api/calls", { body: request }));
       setRoom(new Room());
       setEvents([]);
       setEndedAt(null);

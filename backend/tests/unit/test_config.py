@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from tests.factories import agent_settings, analytics_settings, api_settings
+from tests.factories import agent_settings, analytics_settings, api_settings, seed_settings
+from voice_platform.config import LlmSpec
 
 
 def test_database_url_is_normalized_to_asyncpg() -> None:
@@ -37,35 +38,21 @@ def test_cookie_secure_defaults_off_in_development() -> None:
     assert api_settings(session_cookie_secure=True).cookie_secure is True
 
 
-def test_agent_requires_key_for_selected_provider() -> None:
-    with pytest.raises(ValidationError, match="GROQ_API_KEY"):
-        agent_settings(groq_api_key=None)
-    # Google key is not needed while Groq is the selected LLM.
-    assert agent_settings(google_api_key=None).llm_provider == "groq"
+def test_agent_worker_settings_hold_only_infrastructure() -> None:
+    settings = agent_settings(google_api_key=None)
+    assert settings.configured_providers == {"deepgram", "groq"}
+    assert agent_settings(groq_api_key=None).configured_providers == {"deepgram"}
 
 
-def test_agent_rejects_unknown_provider() -> None:
+def test_seed_settings_require_models_and_a_prompt_file() -> None:
     with pytest.raises(ValidationError):
-        agent_settings(llm_provider="unknown")
-
-
-def test_agent_model_has_no_default() -> None:
+        seed_settings(llm_provider="unknown")
     with pytest.raises(ValidationError):
-        agent_settings(llm_model="")
-
-
-def test_agent_tools_parsing_and_timezone_rules() -> None:
-    with pytest.raises(ValidationError, match="AGENT_TIMEZONE"):
-        agent_settings(agent_tools="end_call,current_time")
-    with pytest.raises(ValidationError, match="Unknown AGENT_TIMEZONE"):
-        agent_settings(agent_tools="current_time", agent_timezone="Mars/Olympus")
-    s = agent_settings(agent_tools="end_call, current_time", agent_timezone="Asia/Kolkata")
-    assert s.agent_tools == ["end_call", "current_time"]
-
-
-def test_agent_rejects_missing_prompt_file() -> None:
+        seed_settings(llm_model="")
     with pytest.raises(ValidationError, match="AGENT_PROMPT_FILE"):
-        agent_settings(agent_prompt_file="/nonexistent/prompt.md")
+        seed_settings(agent_prompt_file="/nonexistent/prompt.md")
+    tools = seed_settings(agent_tools="end_call, current_time").agent_tools
+    assert tools == ["end_call", "current_time"]
 
 
 def test_analytics_requires_its_llm_key() -> None:
@@ -75,26 +62,19 @@ def test_analytics_requires_its_llm_key() -> None:
 
 def test_llm_thinking_options_are_gemini_only_and_exclusive() -> None:
     with pytest.raises(ValidationError, match="only supported for Gemini"):
-        agent_settings(llm_thinking_level="minimal")  # provider is groq
+        LlmSpec(provider="groq", model="m", thinking_level="minimal")
     with pytest.raises(ValidationError, match="not both"):
-        agent_settings(
-            llm_provider="google",
-            google_api_key="g",
-            llm_thinking_level="low",
-            llm_thinking_budget=0,
-        )
-    s = agent_settings(llm_provider="google", google_api_key="g", llm_thinking_level="minimal")
-    assert s.llm_spec.thinking_level == "minimal"
+        LlmSpec(provider="google", model="m", thinking_level="low", thinking_budget=0)
+    assert (
+        LlmSpec(provider="google", model="m", thinking_level="minimal").thinking_level == "minimal"
+    )
 
 
-def test_llm_fallbacks_parse_from_json_and_require_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_seed_llm_fallbacks_parse_from_json(monkeypatch: pytest.MonkeyPatch) -> None:
     # Read from the environment exactly as in production (.env values are JSON-decoded there).
     chain = '[{"provider": "google", "model": "gemini-2.5-flash", "thinking_budget": 0}]'
     monkeypatch.setenv("LLM_FALLBACKS", chain)
-    with pytest.raises(ValidationError, match="GOOGLE_API_KEY"):
-        agent_settings()
-    s = agent_settings(google_api_key="g")
-    assert [(spec.provider, spec.model) for spec in s.llm_chain] == [
+    assert [(spec.provider, spec.model) for spec in seed_settings().llm_chain] == [
         ("groq", "test-model"),
         ("google", "gemini-2.5-flash"),
     ]
@@ -102,4 +82,4 @@ def test_llm_fallbacks_parse_from_json_and_require_keys(monkeypatch: pytest.Monk
         "LLM_FALLBACKS", '[{"provider": "groq", "model": "m", "thinking_level": "low"}]'
     )
     with pytest.raises(ValidationError, match="only supported for Gemini"):
-        agent_settings()
+        seed_settings()

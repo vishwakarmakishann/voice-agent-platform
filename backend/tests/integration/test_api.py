@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 from livekit import api as lkapi
 
-from tests.conftest import ADMIN_PASSWORD, OTHER_PASSWORD, VIEWER_PASSWORD, login
+from tests.conftest import ADMIN_PASSWORD, OTHER_PASSWORD, VIEWER_PASSWORD, AgentRef, login
 from tests.factories import call_config
 from voice_platform.calls.repository import (
     CallOutcome,
@@ -114,11 +114,16 @@ async def test_switching_organization_changes_what_the_session_sees(
     app_client: httpx.AsyncClient,
     users: dict[str, User],
     orgs: dict[str, Organization],
+    agents: dict[str, AgentRef],
     settings: ApiSettings,
     db: Database,
 ) -> None:
-    acme_call = await _seed_finished_call(db, settings, orgs["acme"], recording=False)
-    globex_call = await _seed_finished_call(db, settings, orgs["globex"], recording=False)
+    acme_call = await _seed_finished_call(
+        db, settings, orgs["acme"], agents["acme"], recording=False
+    )
+    globex_call = await _seed_finished_call(
+        db, settings, orgs["globex"], agents["globex"], recording=False
+    )
     await _join(db, orgs["globex"], users["viewer"], MemberRole.VIEWER)
     await login(app_client, "viewer@example.com", VIEWER_PASSWORD)
 
@@ -144,10 +149,11 @@ async def test_calls_of_another_organization_do_not_exist(
     app_client: httpx.AsyncClient,
     users: dict[str, User],
     orgs: dict[str, Organization],
+    agents: dict[str, AgentRef],
     settings: ApiSettings,
     db: Database,
 ) -> None:
-    call_id = await _seed_finished_call(db, settings, orgs["acme"], recording=True)
+    call_id = await _seed_finished_call(db, settings, orgs["acme"], agents["acme"], recording=True)
     await login(app_client, "outsider@example.com", OTHER_PASSWORD)  # owner of globex
     assert (await app_client.get("/api/calls")).json()["items"] == []
     assert (await app_client.get(f"/api/calls/{call_id}")).status_code == 404
@@ -169,7 +175,8 @@ async def test_without_an_organization_nothing_is_visible(
     for path in ("/api/calls", "/api/stats"):
         res = await app_client.get(path)
         assert res.status_code == 403 and res.json()["detail"] == "No active organization"
-    assert (await app_client.post("/api/calls")).status_code == 403
+    call = await app_client.post("/api/calls", json={"agent_id": str(uuid.uuid4())})
+    assert call.status_code == 403
 
 
 async def test_removed_member_loses_access_at_once(
@@ -300,11 +307,12 @@ async def test_start_call_mints_token_with_explicit_dispatch(
     app_client: httpx.AsyncClient,
     users: dict[str, User],
     orgs: dict[str, Organization],
+    agents: dict[str, AgentRef],
     settings: ApiSettings,
     db: Database,
 ) -> None:
     await login(app_client, "viewer@example.com", VIEWER_PASSWORD)
-    res = await app_client.post("/api/calls")
+    res = await app_client.post("/api/calls", json={"agent_id": str(agents["acme"].id)})
     assert res.status_code == 201
     data = res.json()
     claims = _jwt_claims(data["token"])
@@ -315,6 +323,7 @@ async def test_start_call_mints_token_with_explicit_dispatch(
     metadata = json.loads(dispatch["metadata"])
     assert metadata["call_id"] == data["call_id"]
     assert metadata["organization_id"] == str(orgs["acme"].id)
+    assert metadata["agent_version_id"] == str(agents["acme"].version_id)
     # The token verifies with the server secret.
     verifier = lkapi.TokenVerifier(
         settings.livekit_api_key, settings.livekit_api_secret.get_secret_value()
@@ -328,11 +337,11 @@ async def test_start_call_mints_token_with_explicit_dispatch(
 
 
 async def _seed_finished_call(
-    db: Database, settings: ApiSettings, org: Organization, *, recording: bool
+    db: Database, settings: ApiSettings, org: Organization, agent: AgentRef, *, recording: bool
 ) -> uuid.UUID:
     async with db.session() as session:
         call = await OrgCallRepository(session, org.id).create_web_call(
-            f"room-{uuid.uuid4()}", None
+            f"room-{uuid.uuid4()}", None, agent_id=agent.id, agent_version_id=agent.version_id
         )
         call_id = call.id
         await CallRepository(session).start_call(
@@ -340,6 +349,9 @@ async def _seed_finished_call(
             room_name=call.room_name,
             channel=call.channel,
             organization_id=org.id,
+            started_at=datetime.now(UTC),
+            agent_id=agent.id,
+            agent_version_id=agent.version_id,
             participant_identity="web-x",
             models={"llm_provider": "groq", "llm_model": "m"},
             config=call_config(),
@@ -379,11 +391,12 @@ async def test_call_list_detail_and_recording(
     app_client: httpx.AsyncClient,
     users: dict[str, User],
     orgs: dict[str, Organization],
+    agents: dict[str, AgentRef],
     settings: ApiSettings,
     db: Database,
 ) -> None:
-    call_id = await _seed_finished_call(db, settings, orgs["acme"], recording=True)
-    other = await _seed_finished_call(db, settings, orgs["acme"], recording=False)
+    call_id = await _seed_finished_call(db, settings, orgs["acme"], agents["acme"], recording=True)
+    other = await _seed_finished_call(db, settings, orgs["acme"], agents["acme"], recording=False)
     await login(app_client, "viewer@example.com", VIEWER_PASSWORD)
 
     page = (await app_client.get("/api/calls", params={"limit": 1})).json()
@@ -400,6 +413,9 @@ async def test_call_list_detail_and_recording(
     # both seeded calls have one error
     assert {c["id"] for c in with_errors} == {str(call_id), str(other)}
     assert page["items"][0]["llm_provider"] == "groq"
+    assert page["items"][0]["agent_name"] == "Support"
+    by_agent = await app_client.get("/api/calls", params={"agent_id": str(uuid.uuid4())})
+    assert by_agent.json()["items"] == []
 
     detail = (await app_client.get(f"/api/calls/{call_id}")).json()
     assert detail["status"] == "completed" and detail["end_reason"] == "caller_hangup"
@@ -408,6 +424,8 @@ async def test_call_list_detail_and_recording(
     assert detail["avg_e2e_latency_ms"] == 700
     assert detail["tool_calls"][0]["arguments"] == {"a": 1}
     assert detail["has_recording"] is True
+    assert (detail["agent_name"], detail["agent_version_number"]) == ("Support", 1)
+    assert detail["agent_version_status"] == "published"
     config = detail["config"]
     assert config["prompt"] == "You are a test agent." and len(config["prompt_sha256"]) == 64
     assert [m["model"] for m in config["llm"]] == ["test-model"]
@@ -422,7 +440,7 @@ async def test_call_list_detail_and_recording(
     # A call the agent never started (or recorded before configurations were) has none.
     async with db.session() as session:
         unstarted = await OrgCallRepository(session, orgs["acme"].id).create_web_call(
-            "room-x", None
+            "room-x", None, agent_id=agents["acme"].id, agent_version_id=agents["acme"].version_id
         )
     assert (await app_client.get(f"/api/calls/{unstarted.id}")).json()["config"] is None
 
@@ -431,10 +449,11 @@ async def test_delete_restore_and_reanalyze_need_an_organization_admin(
     app_client: httpx.AsyncClient,
     users: dict[str, User],
     orgs: dict[str, Organization],
+    agents: dict[str, AgentRef],
     settings: ApiSettings,
     db: Database,
 ) -> None:
-    call_id = await _seed_finished_call(db, settings, orgs["acme"], recording=False)
+    call_id = await _seed_finished_call(db, settings, orgs["acme"], agents["acme"], recording=False)
     await login(app_client, "viewer@example.com", VIEWER_PASSWORD)
     assert (await app_client.delete(f"/api/calls/{call_id}")).status_code == 403
     await _switch_user(app_client, "admin@example.com", ADMIN_PASSWORD)
@@ -451,11 +470,14 @@ async def test_stats(
     app_client: httpx.AsyncClient,
     users: dict[str, User],
     orgs: dict[str, Organization],
+    agents: dict[str, AgentRef],
     settings: ApiSettings,
     db: Database,
 ) -> None:
-    await _seed_finished_call(db, settings, orgs["acme"], recording=False)
-    await _seed_finished_call(db, settings, orgs["globex"], recording=False)  # not counted
+    await _seed_finished_call(db, settings, orgs["acme"], agents["acme"], recording=False)
+    await _seed_finished_call(
+        db, settings, orgs["globex"], agents["globex"], recording=False
+    )  # not counted
     await login(app_client, "viewer@example.com", VIEWER_PASSWORD)
     stats = (await app_client.get("/api/stats")).json()
     assert stats["calls_by_status"] == {"completed": 1}
@@ -478,12 +500,16 @@ async def test_livekit_webhook_records_room_finished(
     app_client: httpx.AsyncClient,
     users: dict[str, User],
     orgs: dict[str, Organization],
+    agents: dict[str, AgentRef],
     settings: ApiSettings,
     db: Database,
 ) -> None:
     async with db.session() as session:
         call = await OrgCallRepository(session, orgs["acme"].id).create_web_call(
-            "room-crashed", users["admin"].id
+            "room-crashed",
+            users["admin"].id,
+            agent_id=agents["acme"].id,
+            agent_version_id=agents["acme"].version_id,
         )
         call_id = call.id
     body = json.dumps({"event": "room_finished", "room": {"name": "room-crashed"}})
