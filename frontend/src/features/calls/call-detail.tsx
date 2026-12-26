@@ -162,7 +162,7 @@ function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }
       <Analysis call={call} />
 
       <Card>
-        <div role="tablist" aria-label="Call sections" className="flex gap-1 border-b border-line px-3 pt-2">
+        <div role="tablist" aria-label="Call sections" className="flex gap-1 overflow-x-auto border-b border-line px-3 pt-2">
           {(["timeline", "metrics", "configuration"] as const).map((value) => (
             <button
               key={value}
@@ -171,7 +171,7 @@ function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }
               aria-selected={tab === value}
               onClick={() => setTab(value)}
               className={cx(
-                "-mb-px border-b-2 px-3 py-2.5 text-sm font-medium",
+                "-mb-px border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap",
                 tab === value ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink",
               )}
             >
@@ -358,7 +358,7 @@ function Metrics({ call }: { call: CallDetail }) {
           <p className="text-sm text-ink-3">The agent did not reply in this call.</p>
         ) : (
           <div className="overflow-x-auto rounded-control border border-line">
-            <table className="w-full text-sm tabular-nums">
+            <table className="data-table w-full text-sm tabular-nums">
               <thead className="bg-subtle text-left text-xs text-ink-3">
                 <tr>
                   <th className="px-3 py-2 font-medium">Reply</th>
@@ -379,11 +379,21 @@ function Metrics({ call }: { call: CallDetail }) {
                       <td className="max-w-xs truncate px-3 py-2 text-ink-2" title={turn.text}>
                         {index + 1}. {turn.text}
                       </td>
-                      <td className="px-3 py-2 text-right">{formatMs(question?.transcription_delay_ms)}</td>
-                      <td className="px-3 py-2 text-right">{formatMs(question?.end_of_turn_delay_ms)}</td>
-                      <td className="px-3 py-2 text-right">{formatMs(turn.llm_ttft_ms)}</td>
-                      <td className="px-3 py-2 text-right">{formatMs(turn.tts_ttfb_ms)}</td>
-                      <td className="px-3 py-2 text-right font-medium">{formatMs(turn.e2e_latency_ms)}</td>
+                      <td className="px-3 py-2 text-right" data-label="STT">
+                        {formatMs(question?.transcription_delay_ms)}
+                      </td>
+                      <td className="px-3 py-2 text-right" data-label="End of turn">
+                        {formatMs(question?.end_of_turn_delay_ms)}
+                      </td>
+                      <td className="px-3 py-2 text-right" data-label="LLM first token">
+                        {formatMs(turn.llm_ttft_ms)}
+                      </td>
+                      <td className="px-3 py-2 text-right" data-label="TTS first audio">
+                        {formatMs(turn.tts_ttfb_ms)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-medium" data-label="Total">
+                        {formatMs(turn.e2e_latency_ms)}
+                      </td>
                     </tr>
                   );
                 })}

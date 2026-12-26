@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { Badge, Button, Card, CardHeader, cx, EmptyState, ErrorNotice, inputClass, Spinner } from "@/components/ui";
+import { Badge, Button, Card, CardHeader, cx, EmptyState, ErrorNotice, inputClass, MobileSaveBar, Spinner } from "@/components/ui";
 import { type AgentDefinition, type AgentDetail, api, type Providers, unwrap } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
@@ -118,7 +118,7 @@ function Editor({ agent, providers, onChange }: { agent: AgentDetail; providers:
         </div>
       )}
 
-      <div className="mb-4 flex gap-1 border-b border-line" role="tablist">
+      <div className="mb-4 flex gap-1 overflow-x-auto border-b border-line" role="tablist">
         {(["settings", "history"] as const).map((value) => (
           <button
             key={value}
@@ -140,7 +140,7 @@ function Editor({ agent, providers, onChange }: { agent: AgentDetail; providers:
         <VersionHistory agent={agent} providers={providers} canManage={canManage} onRestored={onChange} />
       ) : (
         <Card>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 lg:px-5 lg:py-3.5">
             <p className="text-sm text-ink-2">
               {agent.draft
                 ? `Draft · saved ${formatDateTime(agent.draft.updated_at)}`
@@ -211,6 +211,13 @@ function Editor({ agent, providers, onChange }: { agent: AgentDetail; providers:
             <EmptyState title="This agent has no settings" />
           )}
         </Card>
+      )}
+      {tab === "settings" && canManage && editing && dirty && (
+        <MobileSaveBar message={missing.length > 0 ? `To save: ${missing.join(", ").toLowerCase()}` : "Unsaved changes"}>
+          <Button onClick={() => void saveDraft()} disabled={busy || missing.length > 0}>
+            {busy ? "Saving…" : "Save draft"}
+          </Button>
+        </MobileSaveBar>
       )}
     </div>
   );

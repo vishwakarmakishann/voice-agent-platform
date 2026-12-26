@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { Button, Card, ErrorNotice, inputClass, PageHeader, Spinner } from "@/components/ui";
+import { Button, Card, ErrorNotice, inputClass, MobileSaveBar, PageHeader, Spinner } from "@/components/ui";
 import { type AgentDefinition, api, type Providers, unwrap } from "@/lib/api/client";
 import { useAsync } from "@/lib/use-async";
 
@@ -97,6 +97,11 @@ function NewAgentForm({ providers }: { providers: Providers }) {
         </div>
         <DefinitionForm value={definition} providers={providers} readOnly={false} onChange={setDefinition} />
       </Card>
+      <MobileSaveBar>
+        <Button type="submit" disabled={saving} className="flex-1">
+          {saving ? "Creating…" : "Create agent"}
+        </Button>
+      </MobileSaveBar>
     </form>
   );
 }

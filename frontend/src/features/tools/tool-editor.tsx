@@ -5,7 +5,7 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { Badge, Button, Card, CardHeader, ErrorNotice, inputClass, Spinner } from "@/components/ui";
+import { Badge, Button, Card, CardHeader, ErrorNotice, inputClass, MobileSaveBar, Spinner } from "@/components/ui";
 import { api, type Tool, type ToolParameter, type ToolTestResult, unwrap } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
@@ -92,7 +92,9 @@ function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
       </Link>
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-mono text-[26px] leading-tight font-semibold tracking-tight text-ink">{tool.name}</h1>
+          <h1 className="font-mono text-[22px] leading-tight font-semibold tracking-tight break-all text-ink lg:text-[26px]">
+            {tool.name}
+          </h1>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-3">
             Revision {tool.revision} · changed {formatDateTime(tool.updated_at)}
             {changesData(tool.spec) && <Badge tone="warn">Changes data</Badge>}
@@ -133,6 +135,13 @@ function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
           onChange={setDraft}
         />
       </Card>
+      {canManage && !tool.archived && dirty && (
+        <MobileSaveBar message="Unsaved changes">
+          <Button type="submit" disabled={busy}>
+            {busy ? "Saving…" : "Save"}
+          </Button>
+        </MobileSaveBar>
+      )}
       </form>
       {/* Outside the form: pressing Enter in a test field must not save the tool. */}
       {canManage && !tool.archived && <TestPanel tool={tool} unsaved={dirty} />}
