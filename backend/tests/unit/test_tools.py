@@ -121,7 +121,7 @@ def test_database_queries_bind_parameters_and_ignore_quoted_text() -> None:
     ("query", "message"),
     [
         ("SELECT 1 FROM t WHERE name = '{product}'", "inside quotes"),
-        ("DELETE FROM t WHERE name = {product}", "must be a SELECT"),
+        ("DELETE FROM t WHERE name = {product}", "allow it to change data"),
         ("SELECT {product}; DROP TABLE t", "single statement"),
         ("SELECT {product}, {other}", "Unknown placeholder: {other}"),
         ("SELECT 1", "not used in the query: product"),
@@ -132,6 +132,16 @@ def test_database_queries_that_cannot_work_are_refused(query: str, message: str)
     parameters = [{"name": "product", "description": "Product"}]
     with pytest.raises(ValidationError, match=message):
         database_spec(query=query, parameters=parameters)
+
+
+def test_only_tools_allowed_to_change_data_may_write() -> None:
+    insert = "INSERT INTO requests (product) VALUES ({product}) RETURNING id"
+    parameters = [{"name": "product", "description": "Product"}]
+    with pytest.raises(ValidationError, match="allow it to change data"):
+        database_spec(query=insert, parameters=parameters)
+    assert database_spec(query=insert, parameters=parameters, access="write").access == "write"
+    with pytest.raises(ValidationError, match="one SELECT, WITH, INSERT"):
+        database_spec(query="DROP TABLE x -- {product}", parameters=parameters, access="write")
 
 
 def test_specs_are_told_apart_by_kind() -> None:

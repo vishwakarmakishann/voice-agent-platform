@@ -81,7 +81,6 @@ async def _run(
             ToolSecret(password=password),
             {"product": product},
             connections=connections,
-            key="tool",
         )
     finally:
         await connections.aclose()
@@ -107,6 +106,31 @@ async def test_queries_run_read_only(settings: ApiSettings, reader: str) -> None
     query = "SELECT nextval('tool_demo.counter'), {product} AS product"
     output, ok = await _run(_spec(settings, reader, query), "x")
     assert not ok and "read-only transaction" in output
+
+
+async def test_write_tools_change_data_and_report_function_errors(
+    settings: ApiSettings, reader: str, db: Database
+) -> None:
+    async with db.session() as session:
+        await session.execute(
+            text(
+                "CREATE FUNCTION tool_demo.take(p_sku text) RETURNS integer LANGUAGE plpgsql AS $$"
+                " DECLARE left_over integer; BEGIN"
+                " UPDATE tool_demo.stock SET quantity = quantity - 1"
+                " WHERE sku = p_sku AND quantity > 0 RETURNING quantity INTO left_over;"
+                " IF NOT FOUND THEN RAISE EXCEPTION 'Nothing left of %', p_sku; END IF;"
+                " RETURN left_over; END $$"
+            )
+        )
+        await session.execute(text(f"GRANT UPDATE ON tool_demo.stock TO {reader}"))
+    query = "SELECT tool_demo.take({product}) AS left_over"
+    read_only, ok = await _run(_spec(settings, reader, query), "LMP-1")
+    assert not ok and "read-only transaction" in read_only
+    taken, ok = await _run(_spec(settings, reader, query, access="write"), "LMP-1")
+    assert ok and taken == '[{"left_over": 3}]'
+    # An error raised on purpose by a database function reaches the model as written.
+    empty, ok = await _run(_spec(settings, reader, query, access="write"), "LMP-2")
+    assert not ok and empty == "Nothing left of LMP-2"
 
 
 async def test_slow_queries_are_stopped(settings: ApiSettings, reader: str) -> None:

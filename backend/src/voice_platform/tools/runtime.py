@@ -29,9 +29,8 @@ class ToolRuntime:
         self._databases = DatabaseConnections(allow_private_networks)
 
     async def run(
-        self, key: str, spec: AnyToolSpec, secret: ToolSecret | None, arguments: dict[str, Any]
+        self, spec: AnyToolSpec, secret: ToolSecret | None, arguments: dict[str, Any]
     ) -> ToolOutcome:
-        """Run the tool identified by `key` (its id: connections are reused per tool)."""
         if isinstance(spec, HttpToolSpec):
             return await run_http(
                 spec,
@@ -41,7 +40,7 @@ class ToolRuntime:
                 allow_private_networks=self._allow_private,
                 max_response_bytes=self._max_response_bytes,
             )
-        return await run_database(spec, secret, arguments, connections=self._databases, key=key)
+        return await run_database(spec, secret, arguments, connections=self._databases)
 
     async def aclose(self) -> None:
         await self._databases.aclose()

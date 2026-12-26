@@ -502,8 +502,27 @@ function DatabaseSections({ spec, secret, hasStoredSecret, readOnly, onChange }:
 
       <Section
         title="Query"
-        description="One SELECT. Write {parameter} where a value goes, without quotes: the value is sent to the database separately, never as SQL."
+        description="One statement. Write {parameter} where a value goes, without quotes: the value is sent to the database separately, never as SQL."
       >
+        <Field id="tool-db-access" label="Access">
+          <select
+            id="tool-db-access"
+            value={spec.access}
+            disabled={readOnly}
+            onChange={(e) => setSpec("access", e.target.value as DatabaseToolSpec["access"])}
+            className={`${inputClass} sm:w-80`}
+          >
+            <option value="read">Read only (SELECT)</option>
+            <option value="write">Can change data</option>
+          </select>
+        </Field>
+        {spec.access === "write" && (
+          <p className="rounded-control border border-warn-line bg-warn-subtle px-3 py-2 text-xs text-warn">
+            The agent can change data with this tool, e.g. place an order. Prefer calling a database function that checks
+            the rules, give the login only the rights it needs, and tell the agent in its prompt to confirm with the caller
+            first.
+          </p>
+        )}
         <textarea
           aria-label="Query"
           required

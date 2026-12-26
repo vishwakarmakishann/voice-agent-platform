@@ -48,7 +48,9 @@ next. Tick items as they ship.
 - [x] Agents per organization, managed in the dashboard with versions (draft / published), instead of files and env
 - [x] Tool library per organization: HTTP tools with encrypted credentials, a test button,
       built-in tools listed alongside; agents choose their tools; frozen at publish
-- [x] Database tools (PostgreSQL, owner-written read-only queries) and editable built-in tools
+- [x] Database tools (PostgreSQL, owner-written queries, read-only unless allowed to change data)
+      and editable built-in tools
+- [x] Demo store with an inventory agent: stock, orders, cancellations, restock notices
 - [ ] Database tools for MySQL and SQL Server, if needed
 - [ ] MCP servers as a tool source
 - [ ] Version diff view; per-organization provider keys (encrypted)

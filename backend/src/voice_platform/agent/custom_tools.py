@@ -36,7 +36,7 @@ def _function_tool(
         if spec.filler_message:
             # Spoken while the tool runs; not part of the conversation the model sees.
             context.session.say(spec.filler_message, add_to_chat_ctx=False)
-        outcome = await runtime.run(str(snapshot.id), spec, secret, dict(raw_arguments))
+        outcome = await runtime.run(spec, secret, dict(raw_arguments))
         runs[context.function_call.call_id] = ToolRun(outcome.duration_ms, outcome.http_status)
         if not outcome.ok:
             # The model receives this as the tool's error and can tell the caller or retry.

@@ -26,6 +26,11 @@ export function secretToSend(draft: ToolDraft): ToolSecret | null {
   return Object.fromEntries(fields.map((field) => [field, draft.secret[field]]));
 }
 
+/** Whether running the tool can change data (a database tool allowed to write). */
+export function changesData(spec: AnyToolSpec): boolean {
+  return spec.kind === "database" && spec.access === "write";
+}
+
 /** An empty spec of `kind`, to fill in; numbers start at the API's defaults. */
 export function blankSpec(kind: ToolKind): AnyToolSpec {
   const common = { description: "", parameters: [], filler_message: null };
@@ -34,6 +39,7 @@ export function blankSpec(kind: ToolKind): AnyToolSpec {
       ...common,
       kind,
       engine: "postgresql",
+      access: "read",
       connection: { host: "", port: 5432, database: "", username: "", ssl: "require" },
       query: "",
       max_rows: 20,

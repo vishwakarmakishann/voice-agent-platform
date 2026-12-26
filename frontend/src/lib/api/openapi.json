@@ -1611,8 +1611,17 @@
       },
       "DatabaseToolSpec": {
         "additionalProperties": false,
-        "description": "A read-only query the tool's owner writes; the model only supplies the {parameters},\nwhich are sent to the database as bound values, never as SQL.",
+        "description": "A statement the tool's owner writes; the model only supplies the {parameters}, which are\nsent to the database as bound values, never as SQL.",
         "properties": {
+          "access": {
+            "default": "read",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
           "connection": {
             "$ref": "#/components/schemas/DatabaseConnection"
           },

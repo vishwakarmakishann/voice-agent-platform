@@ -31,7 +31,7 @@ backend/src/voice_platform/
 ├── providers/         # STT/LLM/TTS registry: provider name -> builder
 ├── agent_definitions/ # what an agent is (AgentDefinition) and its versions (draft/published)
 ├── tools/             # organization tools (HTTP, database), built-in tool settings, credentials
-├── demo/              # demo data (make demo-inventory), never part of the platform database
+├── demo/              # demo store and inventory agent (make demo-inventory), in its own database
 ├── organizations/     # organizations, memberships and their rules
 ├── agent/             # LiveKit worker, CallController, ordered DB writer, tools, prompt
 ├── analytics/         # analysis prompt, result schema, queue worker
@@ -136,11 +136,13 @@ Enumerations are `VARCHAR` with `CHECK` constraints. All timestamps are `timesta
   redirects are not followed, responses are size-capped, and each request has a timeout
   (`TOOLS_ALLOW_PRIVATE_NETWORKS` lifts the address check for development only). The same
   address rule applies to database tools.
-- **Database tools never let the model write SQL.** The owner writes one SELECT with
+- **Database tools never let the model write SQL.** The owner writes one statement with
   `{parameter}` placeholders; the model's values are type-checked and sent as bound parameters.
   Placeholders inside quotes, several statements and raw `$1` are refused when the tool is saved.
-  Queries run in a read-only transaction (also the session default) with a statement timeout and
-  a row limit; the tool should still get a login that can only read what the agent needs.
+  A tool is read-only (a SELECT in a read-only transaction, also the session default) unless its
+  owner allows it to change data; every statement has a timeout and a row limit. Tools that
+  change data should call database functions holding the business rules, with a login that may
+  only execute them (the demo store shows this), and are marked "Changes data" everywhere.
 - Clients get generic error messages with a request ID; details stay in the server logs.
 
 ## Key decisions
