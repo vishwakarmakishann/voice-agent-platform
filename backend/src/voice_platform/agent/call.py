@@ -43,13 +43,13 @@ from livekit.agents.voice.events import (
     FunctionToolsExecutedEvent,
 )
 
+from voice_platform.agent.custom_tools import ToolRun, build_custom_tools
 from voice_platform.agent.events import EventPublisher
-from voice_platform.agent.http_tools import ToolRun, build_http_tools
 from voice_platform.agent.persistence import CallWriter
 from voice_platform.agent.tools import build_tools
 from voice_platform.agent_definitions.definition import AgentDefinition, TurnHandling
 from voice_platform.agent_definitions.repository import load_version_for_call
-from voice_platform.calls.config_snapshot import CallConfig, HttpToolConfig
+from voice_platform.calls.config_snapshot import CallConfig, CustomToolConfig
 from voice_platform.calls.repository import CallOutcome, CallRepository, TurnData
 from voice_platform.config import AgentSettings
 from voice_platform.db.engine import Database
@@ -58,6 +58,7 @@ from voice_platform.logging_setup import bind_call_id
 from voice_platform.providers import build_pipeline
 from voice_platform.storage import Storage, recording_key
 from voice_platform.tools.repository import CallTools, load_call_tools
+from voice_platform.tools.runtime import ToolRuntime
 from voice_platform.tools.secrets import SecretBox
 
 logger = logging.getLogger(__name__)
@@ -160,9 +161,11 @@ class CallController:
         self.agent_id: uuid.UUID | None = None
         self.definition: AgentDefinition | None = None
         self._call_tools = CallTools(custom=[], builtins={})
-        # HTTP tools: one client per call with tools (each tool sets its own timeout), and the
-        # measurements of each tool call, keyed by the model's call id, until it is recorded.
+        # The organization's tools: an HTTP client and database connections per call with tools
+        # (each tool sets its own timeout), and the measurements of each tool call, keyed by the
+        # model's call id, until it is recorded.
         self._tool_client: httpx.AsyncClient | None = None
+        self._tool_runtime: ToolRuntime | None = None
         self._tool_runs: dict[str, ToolRun] = {}
         self.db = Database(settings, pool_size=1, max_overflow=1)
         self.writer = CallWriter(self.db, self.call_id)
@@ -207,6 +210,11 @@ class CallController:
         self.definition = definition
         if self._call_tools.custom:
             self._tool_client = httpx.AsyncClient()
+            self._tool_runtime = ToolRuntime(
+                http_client=self._tool_client,
+                allow_private_networks=self.settings.tools_allow_private_networks,
+                max_response_bytes=self.settings.tool_response_max_bytes,
+            )
         await self.ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
         self._events = EventPublisher(self.ctx.room)
         participant = await self.ctx.wait_for_participant()
@@ -232,8 +240,8 @@ class CallController:
         config = CallConfig.from_definition(
             definition,
             self.settings,
-            http_tools=[
-                HttpToolConfig(
+            custom_tools=[
+                CustomToolConfig(
                     id=t.snapshot.id,
                     name=t.snapshot.name,
                     revision=t.snapshot.revision,
@@ -288,14 +296,13 @@ class CallController:
                 tools=[
                     *build_tools(definition, self._call_tools.builtins),
                     *(
-                        build_http_tools(
+                        build_custom_tools(
                             self._call_tools.custom,
                             secrets=SecretBox(self.settings.secret_encryption_key),
-                            client=self._tool_client,
-                            settings=self.settings,
+                            runtime=self._tool_runtime,
                             runs=self._tool_runs,
                         )
-                        if self._tool_client is not None
+                        if self._tool_runtime is not None
                         else []
                     ),
                 ],
@@ -391,7 +398,7 @@ class CallController:
             is_error = bool(output and output.is_error)
             position = self._position
             name = call.name
-            run = self._tool_runs.pop(call.call_id, None)  # HTTP tools only
+            run = self._tool_runs.pop(call.call_id, None)  # the organization's tools only
             duration_ms = run.duration_ms if run else None
             http_status = run.http_status if run else None
 
@@ -507,6 +514,8 @@ class CallController:
             logger.exception("Failed to build the call outcome")
         finally:
             await self.writer.aclose(self.settings.call_finalize_timeout_seconds)
+            if self._tool_runtime is not None:
+                await self._tool_runtime.aclose()
             if self._tool_client is not None:
                 await self._tool_client.aclose()
             await self.db.dispose()

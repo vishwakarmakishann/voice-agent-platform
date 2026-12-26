@@ -25,7 +25,7 @@ export function ToolList() {
       <PageHeader
         eyebrow="Agent"
         title="Tools"
-        description="APIs your agents can call during a conversation. Choose which ones each agent uses on its settings."
+        description="APIs and databases your agents can use during a conversation. Choose which ones each agent uses on its settings."
         actions={
           canManage && (
             <Link
@@ -61,7 +61,7 @@ export function ToolList() {
             <thead className="border-b border-line bg-subtle text-left text-xs text-ink-3">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Tool</th>
-                <th className="px-4 py-2.5 font-medium">Request</th>
+                <th className="px-4 py-2.5 font-medium">Calls</th>
                 <th className="px-4 py-2.5 font-medium">Last change</th>
               </tr>
             </thead>
@@ -81,7 +81,9 @@ export function ToolList() {
                   </td>
                   <td className="max-w-xs px-4 py-3 text-ink-2">
                     <span className="font-mono text-xs">
-                      {tool.spec.method} {new URL(tool.spec.url).host}
+                      {tool.spec.kind === "database"
+                        ? `SQL · ${tool.spec.connection.database} on ${tool.spec.connection.host}`
+                        : `${tool.spec.method} ${new URL(tool.spec.url).host}`}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-ink-2">{formatDateTime(tool.updated_at)}</td>

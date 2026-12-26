@@ -1,5 +1,6 @@
-"""The organization's tool library: reading is open to members, changes need an owner or admin.
-Credentials are write-only: accepted on create or update, stored encrypted, never returned."""
+"""The organization's tool library (HTTP and database tools, and the built-in tools' settings):
+reading is open to members, changes need an owner or admin. Credentials are write-only: accepted
+on create or update, stored encrypted, never returned."""
 
 from __future__ import annotations
 
@@ -26,15 +27,15 @@ from voice_platform.tools.builtins import (
     BuiltinTool,
     BuiltinToolSettings,
 )
-from voice_platform.tools.http import execute
 from voice_platform.tools.repository import (
     DEFAULT_BUILTIN,
     BuiltinSnapshot,
     ToolConflict,
     ToolRepository,
 )
+from voice_platform.tools.runtime import ToolRuntime
 from voice_platform.tools.secrets import SecretBox, SecretsUnavailable
-from voice_platform.tools.spec import AuthType, HttpToolSpec, ToolSecret
+from voice_platform.tools.spec import AnyToolSpec, ToolSecret, parse_spec
 
 router = APIRouter(prefix="/api/tools", tags=["tools"])
 
@@ -43,7 +44,7 @@ def _out(tool: Tool) -> ToolOut:
     return ToolOut(
         id=tool.id,
         name=tool.name,
-        spec=HttpToolSpec.model_validate(tool.spec),
+        spec=parse_spec(tool.spec),
         revision=tool.revision,
         archived=tool.archived_at is not None,
         has_secret=tool.secret_ciphertext is not None,
@@ -57,9 +58,9 @@ def _box(request: Request) -> SecretBox:
     return box
 
 
-def _seal(box: SecretBox, secret: ToolSecret | None, auth: AuthType) -> str | None:
-    """The credentials to store for `auth`, encrypted; 422 if they do not match it."""
-    if auth == "none":
+def _seal(box: SecretBox, secret: ToolSecret | None, spec: AnyToolSpec) -> str | None:
+    """The credentials to store for `spec`, encrypted; 422 if they do not match it."""
+    if not spec.secret_fields():
         if secret is not None:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -71,7 +72,7 @@ def _seal(box: SecretBox, secret: ToolSecret | None, auth: AuthType) -> str | No
             status.HTTP_422_UNPROCESSABLE_CONTENT, "This authentication needs credentials"
         )
     try:
-        secret.check_for(auth)
+        secret.check_for(spec)
         return box.encrypt(secret)
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
@@ -132,7 +133,7 @@ async def list_tools(
 async def create_tool(
     body: ToolCreate, request: Request, ctx: OrgManager, session: SessionDep
 ) -> ToolOut:
-    ciphertext = _seal(_box(request), body.secret, body.spec.auth.type)
+    ciphertext = _seal(_box(request), body.secret, body.spec)
     repo = ToolRepository(session, ctx.organization.id)
     try:
         tool = await repo.create(body.name, body.spec, ciphertext, ctx.user.id)
@@ -154,12 +155,17 @@ async def update_tool(
     new credentials take effect everywhere at once."""
     repo = ToolRepository(session, ctx.organization.id)
     tool = await _tool(repo, tool_id)
-    current_auth = HttpToolSpec.model_validate(tool.spec).auth.type
-    auth = body.spec.auth.type if body.spec else current_auth
+    current = parse_spec(tool.spec)
+    spec = body.spec or current
+    if spec.kind != current.kind:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "A tool's kind cannot change: create a new tool instead",
+        )
     try:
-        if auth != current_auth or body.secret is not None:
-            # Changing the authentication replaces the credentials (or removes them).
-            await repo.set_secret(tool, _seal(_box(request), body.secret, auth))
+        if spec.secret_fields() != current.secret_fields() or body.secret is not None:
+            # Changing what credentials are needed replaces them (or removes them).
+            await repo.set_secret(tool, _seal(_box(request), body.secret, spec))
         await repo.update(tool, name=body.name, spec=body.spec)
         if body.archived is not None:
             await repo.set_archived(tool, body.archived)
@@ -177,22 +183,23 @@ async def test_tool(
     session: SessionDep,
     settings: SettingsDep,
 ) -> ToolTestOut:
-    """Run the tool once with `arguments`, exactly as a call would (real request)."""
+    """Run the tool once with `arguments`, exactly as a call would (a real request or query)."""
     tool = await _tool(ToolRepository(session, ctx.organization.id), tool_id)
-    spec = HttpToolSpec.model_validate(tool.spec)
+    spec = parse_spec(tool.spec)
     try:
         secret = _box(request).decrypt(tool.secret_ciphertext) if tool.secret_ciphertext else None
     except SecretsUnavailable as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
     client: httpx.AsyncClient = request.app.state.tool_client
-    result = await execute(
-        spec,
-        secret,
-        body.arguments,
-        client=client,
+    runtime = ToolRuntime(
+        http_client=client,
         allow_private_networks=settings.tools_allow_private_networks,
         max_response_bytes=settings.tool_response_max_bytes,
     )
+    try:
+        result = await runtime.run(str(tool.id), spec, secret, body.arguments)
+    finally:
+        await runtime.aclose()
     return ToolTestOut(
         ok=result.ok,
         output=result.output,

@@ -243,6 +243,22 @@ def _cmd_openapi(args: argparse.Namespace) -> None:
         sys.stdout.write(schema)
 
 
+def _cmd_demo_inventory(args: argparse.Namespace) -> None:
+    from voice_platform.config import get_common_settings
+    from voice_platform.demo.inventory import DATABASE, TOOL_NAME, DemoError, set_up
+
+    settings = get_common_settings()
+    try:
+        result = asyncio.run(set_up(settings, args.org))
+    except DemoError as exc:
+        sys.exit(str(exc))
+    action = "Created" if result.tool_created else "Updated"
+    print(f"Database {DATABASE!r}: {result.products} random products, read-only login refreshed")
+    print(f"{action} the tool {TOOL_NAME!r} in {args.org}: turn it on for an agent and publish")
+    if not settings.tools_allow_private_networks:
+        print("Note: the database is on a private address; set TOOLS_ALLOW_PRIVATE_NETWORKS=true")
+
+
 def _cmd_secret_key(_: argparse.Namespace) -> None:
     from voice_platform.tools.secrets import generate_key
 
@@ -293,6 +309,13 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--org", required=True, help="Short name of the organization")
     p.add_argument("--name", required=True, help="Agent name, e.g. 'Support agent'")
     p.set_defaults(func=_cmd_create_agent)
+
+    p = sub.add_parser(
+        "demo-inventory",
+        help="Create a demo inventory database and a check_inventory tool in an organization",
+    )
+    p.add_argument("--org", required=True, help="Short name of the organization")
+    p.set_defaults(func=_cmd_demo_inventory)
 
     p = sub.add_parser("secret-key", help="Print a new key for SECRET_ENCRYPTION_KEY")
     p.set_defaults(func=_cmd_secret_key)

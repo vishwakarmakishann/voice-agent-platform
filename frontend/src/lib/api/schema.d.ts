@@ -548,7 +548,7 @@ export interface paths {
         put?: never;
         /**
          * Test Tool
-         * @description Run the tool once with `arguments`, exactly as a call would (real request).
+         * @description Run the tool once with `arguments`, exactly as a call would (a real request or query).
          */
         post: operations["test_tool_api_tools__tool_id__test_post"];
         delete?: never;
@@ -651,10 +651,10 @@ export interface components {
         };
         /** AgentDefinition */
         AgentDefinition: {
+            /** Custom Tools */
+            custom_tools?: string[];
             /** Greeting */
             greeting?: string | null;
-            /** Http Tools */
-            http_tools?: string[];
             /** Llm */
             llm: components["schemas"]["LlmSpec"][];
             /** Llm Attempt Timeout Seconds */
@@ -843,6 +843,11 @@ export interface components {
                 [key: string]: components["schemas"]["BuiltinToolSettings"];
             };
             /**
+             * Custom Tools
+             * @default []
+             */
+            custom_tools: components["schemas"]["CustomToolConfig"][];
+            /**
              * Format Version
              * @default 1
              * @constant
@@ -850,11 +855,6 @@ export interface components {
             format_version: 1;
             /** Greeting */
             greeting: string | null;
-            /**
-             * Http Tools
-             * @default []
-             */
-            http_tools: components["schemas"]["HttpToolConfig"][];
             /** Livekit Cloud Inference */
             livekit_cloud_inference?: boolean | null;
             /** Llm */
@@ -1045,6 +1045,88 @@ export interface components {
             /** Turn Count */
             turn_count: number;
         };
+        /**
+         * CustomToolConfig
+         * @description One of the organization's tools as the call used it (secrets are never part of it).
+         */
+        CustomToolConfig: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+            /** Spec */
+            spec: components["schemas"]["HttpToolSpec"] | components["schemas"]["DatabaseToolSpec"];
+        };
+        /**
+         * DatabaseConnection
+         * @description Where a database tool connects. The password is the tool's secret.
+         */
+        DatabaseConnection: {
+            /** Database */
+            database: string;
+            /** Host */
+            host: string;
+            /**
+             * Port
+             * @default 5432
+             */
+            port: number;
+            /**
+             * Ssl
+             * @default require
+             * @enum {string}
+             */
+            ssl: "disable" | "require" | "verify-full";
+            /** Username */
+            username: string;
+        };
+        /**
+         * DatabaseToolSpec
+         * @description A read-only query the tool's owner writes; the model only supplies the {parameters},
+         *     which are sent to the database as bound values, never as SQL.
+         */
+        DatabaseToolSpec: {
+            connection: components["schemas"]["DatabaseConnection"];
+            /** Description */
+            description: string;
+            /**
+             * Engine
+             * @default postgresql
+             * @constant
+             */
+            engine: "postgresql";
+            /** Filler Message */
+            filler_message?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "database";
+            /**
+             * Max Chars
+             * @default 2000
+             */
+            max_chars: number;
+            /**
+             * Max Rows
+             * @default 20
+             */
+            max_rows: number;
+            /** Parameters */
+            parameters?: components["schemas"]["ToolParameter"][];
+            /** Query */
+            query: string;
+            /**
+             * Timeout Seconds
+             * @default 5
+             */
+            timeout_seconds: number;
+        };
         /** DayCount */
         DayCount: {
             /** Count */
@@ -1083,22 +1165,6 @@ export interface components {
             /** Status */
             status: string;
         };
-        /**
-         * HttpToolConfig
-         * @description An HTTP tool as the call used it (secrets are never part of it).
-         */
-        HttpToolConfig: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Name */
-            name: string;
-            /** Revision */
-            revision: number;
-            spec: components["schemas"]["HttpToolSpec"];
-        };
         /** HttpToolSpec */
         HttpToolSpec: {
             /**
@@ -1119,6 +1185,11 @@ export interface components {
             filler_message?: string | null;
             /** Headers */
             headers?: components["schemas"]["Header"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "http";
             /**
              * Method
              * @default GET
@@ -1539,7 +1610,8 @@ export interface components {
             /** Name */
             name: string;
             secret?: components["schemas"]["ToolSecret"] | null;
-            spec: components["schemas"]["HttpToolSpec"];
+            /** Spec */
+            spec: components["schemas"]["HttpToolSpec"] | components["schemas"]["DatabaseToolSpec"];
         };
         /** ToolOut */
         ToolOut: {
@@ -1561,7 +1633,8 @@ export interface components {
             name: string;
             /** Revision */
             revision: number;
-            spec: components["schemas"]["HttpToolSpec"];
+            /** Spec */
+            spec: components["schemas"]["HttpToolSpec"] | components["schemas"]["DatabaseToolSpec"];
             /**
              * Updated At
              * Format: date-time
@@ -1633,7 +1706,8 @@ export interface components {
             /** Name */
             name?: string | null;
             secret?: components["schemas"]["ToolSecret"] | null;
-            spec?: components["schemas"]["HttpToolSpec"] | null;
+            /** Spec */
+            spec?: (components["schemas"]["HttpToolSpec"] | components["schemas"]["DatabaseToolSpec"]) | null;
         };
         /** TtsConfig */
         TtsConfig: {

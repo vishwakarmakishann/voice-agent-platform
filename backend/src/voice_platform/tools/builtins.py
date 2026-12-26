@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import dataclass
-from typing import Self, get_args
+from typing import Self
 
 from livekit.agents.beta.tools import EndCallTool
 from livekit.agents.beta.tools.end_call import END_CALL_DESCRIPTION
@@ -55,7 +55,6 @@ BUILTIN_TOOLS: tuple[BuiltinTool, ...] = (
     ),
 )
 BUILTINS_BY_KEY = {tool.key: tool for tool in BUILTIN_TOOLS}
-BUILTIN_KEYS: tuple[str, ...] = get_args(ToolName)
 
 # An organization's tool cannot take a built-in's name: the model would see two tools with it.
 RESERVED_NAMES = frozenset(tool.function_name for tool in BUILTIN_TOOLS)

@@ -20,8 +20,6 @@ down_revision: str | None = "54eca9c06adf"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-DEFAULT_SNAPSHOT = '{"revision": 0, "settings": {"instructions": null, "end_instructions": null}}'
-
 
 def upgrade() -> None:
     op.create_table(
@@ -73,11 +71,14 @@ def upgrade() -> None:
         " WHERE status = 'published' AND tool_snapshots IS NULL"
     )
     op.execute(
-        "UPDATE agent_versions SET builtin_tool_settings = COALESCE("
-        f"(SELECT jsonb_object_agg(key, '{DEFAULT_SNAPSHOT}'::jsonb)"
-        "  FROM jsonb_array_elements_text(definition -> 'tools') AS key),"
-        " '{}'::jsonb)"
-        " WHERE status = 'published'"
+        """
+        UPDATE agent_versions SET builtin_tool_settings = COALESCE(
+            (SELECT jsonb_object_agg(key, '{"revision": 0, "settings":'
+                ' {"instructions": null, "end_instructions": null}}'::jsonb)
+             FROM jsonb_array_elements_text(definition -> 'tools') AS key),
+            '{}'::jsonb)
+        WHERE status = 'published'
+        """
     )
 
 

@@ -26,7 +26,7 @@ from voice_platform.enums import (
     TurnRole,
 )
 from voice_platform.tools.builtins import BuiltinToolSettings
-from voice_platform.tools.spec import TOOL_NAME_PATTERN, HttpToolSpec, ToolSecret
+from voice_platform.tools.spec import TOOL_NAME_PATTERN, ToolSecret, ToolSpec
 
 
 class _Out(BaseModel):
@@ -383,7 +383,7 @@ class BuiltinToolOut(BaseModel):
 class ToolOut(BaseModel):
     id: uuid.UUID
     name: str
-    spec: HttpToolSpec
+    spec: ToolSpec
     revision: int
     archived: bool
     # Whether credentials are stored; their values are never returned.
@@ -394,7 +394,7 @@ class ToolOut(BaseModel):
 
 class ToolCreate(BaseModel):
     name: str = Field(pattern=TOOL_NAME_PATTERN)
-    spec: HttpToolSpec
+    spec: ToolSpec
     # Required when the spec's authentication needs credentials; write-only.
     secret: ToolSecret | None = None
 
@@ -403,7 +403,7 @@ class ToolUpdate(BaseModel):
     """Change the name or spec (a new revision), archive, or replace the credentials."""
 
     name: str | None = Field(default=None, pattern=TOOL_NAME_PATTERN)
-    spec: HttpToolSpec | None = None
+    spec: ToolSpec | None = None
     secret: ToolSecret | None = None
     archived: bool | None = None
 

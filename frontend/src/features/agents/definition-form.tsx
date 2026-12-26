@@ -308,20 +308,20 @@ function toggled<T>(list: T[], item: T, on: boolean): T[] {
 /** The built-in tools and the organization's own tools, as checkboxes. */
 function AgentTools({
   builtins,
-  httpTools,
+  customTools,
   outdated,
   outdatedBuiltins,
   readOnly,
   onBuiltinsChange,
-  onHttpToolsChange,
+  onCustomToolsChange,
 }: {
   builtins: BuiltinKey[];
-  httpTools: string[];
+  customTools: string[];
   outdated: string[];
   outdatedBuiltins: BuiltinKey[];
   readOnly: boolean;
   onBuiltinsChange: (next: BuiltinKey[]) => void;
-  onHttpToolsChange: (next: string[]) => void;
+  onCustomToolsChange: (next: string[]) => void;
 }) {
   const builtinList = useAsync(async () => unwrap(await api.GET("/api/tools/builtins")), "tools:builtins");
   // Archived tools are listed too, so a selection that refers to one still shows its name.
@@ -329,8 +329,8 @@ function AgentTools({
     async () => unwrap(await api.GET("/api/tools", { params: { query: { include_archived: true } } })),
     "tools:all",
   );
-  const shown = (orgTools.data ?? []).filter((tool) => !tool.archived || httpTools.includes(tool.id));
-  const unknown = orgTools.data ? httpTools.filter((id) => !orgTools.data?.some((tool) => tool.id === id)) : [];
+  const shown = (orgTools.data ?? []).filter((tool) => !tool.archived || customTools.includes(tool.id));
+  const unknown = orgTools.data ? customTools.filter((id) => !orgTools.data?.some((tool) => tool.id === id)) : [];
 
   return (
     <div className="space-y-2 text-sm">
@@ -358,9 +358,9 @@ function AgentTools({
         <label key={tool.id} className="flex items-start gap-2">
           <input
             type="checkbox"
-            checked={httpTools.includes(tool.id)}
+            checked={customTools.includes(tool.id)}
             disabled={readOnly}
-            onChange={(e) => onHttpToolsChange(toggled(httpTools, tool.id, e.target.checked))}
+            onChange={(e) => onCustomToolsChange(toggled(customTools, tool.id, e.target.checked))}
             className="mt-0.5 size-4"
           />
           <span>
@@ -381,7 +381,7 @@ function AgentTools({
           <button
             type="button"
             className="underline"
-            onClick={() => onHttpToolsChange(httpTools.filter((id) => !unknown.includes(id)))}
+            onClick={() => onCustomToolsChange(customTools.filter((id) => !unknown.includes(id)))}
           >
             Remove
           </button>
@@ -622,12 +622,12 @@ export function DefinitionForm({
       <Section title="Tools" description="What the agent can do besides talking. Add your own on the Tools page.">
         <AgentTools
           builtins={value.tools ?? []}
-          httpTools={value.http_tools ?? []}
+          customTools={value.custom_tools ?? []}
           outdated={outdatedTools}
           outdatedBuiltins={outdatedBuiltins}
           readOnly={readOnly}
           onBuiltinsChange={(next) => set("tools", next)}
-          onHttpToolsChange={(next) => set("http_tools", next)}
+          onCustomToolsChange={(next) => set("custom_tools", next)}
         />
       </Section>
 

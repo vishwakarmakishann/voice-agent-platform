@@ -17,7 +17,7 @@ from voice_platform.db.base import utcnow
 from voice_platform.db.models import AgentVersion, BuiltinToolSetting, Tool
 from voice_platform.enums import AgentVersionStatus
 from voice_platform.tools.builtins import RESERVED_NAMES, BuiltinToolSettings
-from voice_platform.tools.spec import HttpToolSpec
+from voice_platform.tools.spec import AnyToolSpec, parse_spec
 
 _TOOL_NAME: TypeAdapter[ToolName] = TypeAdapter(ToolName)
 
@@ -37,11 +37,11 @@ class ToolSnapshot:
     id: uuid.UUID
     name: str
     revision: int
-    spec: HttpToolSpec
+    spec: AnyToolSpec
 
     @classmethod
     def of(cls, tool: Tool) -> ToolSnapshot:
-        return cls(tool.id, tool.name, tool.revision, HttpToolSpec.model_validate(tool.spec))
+        return cls(tool.id, tool.name, tool.revision, parse_spec(tool.spec))
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -57,7 +57,7 @@ class ToolSnapshot:
             uuid.UUID(data["id"]),
             data["name"],
             int(data["revision"]),
-            HttpToolSpec.model_validate(data["spec"]),
+            parse_spec(data["spec"]),
         )
 
 
@@ -107,7 +107,7 @@ class ToolRepository:
         return {tool.id: tool for tool in rows.all()}
 
     async def create(
-        self, name: str, spec: HttpToolSpec, secret_ciphertext: str | None, user_id: uuid.UUID
+        self, name: str, spec: AnyToolSpec, secret_ciphertext: str | None, user_id: uuid.UUID
     ) -> Tool:
         _check_name(name)
         tool = Tool(
@@ -122,7 +122,7 @@ class ToolRepository:
         await self._flush_unique(name)
         return tool
 
-    async def update(self, tool: Tool, *, name: str | None, spec: HttpToolSpec | None) -> None:
+    async def update(self, tool: Tool, *, name: str | None, spec: AnyToolSpec | None) -> None:
         """Change the name or spec; each change is a new revision of the tool."""
         changed = False
         if name is not None and name != tool.name:
@@ -224,12 +224,12 @@ async def current_tools(
 ) -> FrozenTools:
     """The definition's tools as they are now. Raises ToolsUnavailable if any is gone."""
     repo = ToolRepository(db, organization_id)
-    active = await repo.active(definition.http_tools)
-    if any(tool_id not in active for tool_id in definition.http_tools):
+    active = await repo.active(definition.custom_tools)
+    if any(tool_id not in active for tool_id in definition.custom_tools):
         raise ToolsUnavailable
     builtins = await repo.builtin_settings()
     return FrozenTools(
-        custom=[ToolSnapshot.of(active[tool_id]) for tool_id in definition.http_tools],
+        custom=[ToolSnapshot.of(active[tool_id]) for tool_id in definition.custom_tools],
         builtins={key: builtins.get(key, DEFAULT_BUILTIN) for key in definition.tools},
     )
 
@@ -295,10 +295,10 @@ async def load_call_tools(
     frozen = frozen_tools(version)
     if frozen is None:
         repo = ToolRepository(db, organization_id)
-        active = await repo.active(definition.http_tools)
+        active = await repo.active(definition.custom_tools)
         settings = await repo.builtin_settings()
         frozen = FrozenTools(
-            custom=[ToolSnapshot.of(active[i]) for i in definition.http_tools if i in active],
+            custom=[ToolSnapshot.of(active[i]) for i in definition.custom_tools if i in active],
             builtins={key: settings.get(key, DEFAULT_BUILTIN) for key in definition.tools},
         )
     secrets: dict[uuid.UUID, str | None] = {}

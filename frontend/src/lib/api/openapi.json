@@ -37,6 +37,15 @@
       "AgentDefinition": {
         "additionalProperties": false,
         "properties": {
+          "custom_tools": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Custom Tools",
+            "type": "array"
+          },
           "greeting": {
             "anyOf": [
               {
@@ -48,15 +57,6 @@
               }
             ],
             "title": "Greeting"
-          },
-          "http_tools": {
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "maxItems": 20,
-            "title": "Http Tools",
-            "type": "array"
           },
           "llm": {
             "items": {
@@ -618,6 +618,14 @@
             "title": "Builtin Tool Settings",
             "type": "object"
           },
+          "custom_tools": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CustomToolConfig"
+            },
+            "title": "Custom Tools",
+            "type": "array"
+          },
           "format_version": {
             "const": 1,
             "default": 1,
@@ -634,14 +642,6 @@
               }
             ],
             "title": "Greeting"
-          },
-          "http_tools": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/HttpToolConfig"
-            },
-            "title": "Http Tools",
-            "type": "array"
           },
           "livekit_cloud_inference": {
             "anyOf": [
@@ -1516,6 +1516,180 @@
         "title": "CallSummary",
         "type": "object"
       },
+      "CustomToolConfig": {
+        "additionalProperties": false,
+        "description": "One of the organization's tools as the call used it (secrets are never part of it).",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "spec": {
+            "discriminator": {
+              "mapping": {
+                "database": "#/components/schemas/DatabaseToolSpec",
+                "http": "#/components/schemas/HttpToolSpec"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HttpToolSpec"
+              },
+              {
+                "$ref": "#/components/schemas/DatabaseToolSpec"
+              }
+            ],
+            "title": "Spec"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "revision",
+          "spec"
+        ],
+        "title": "CustomToolConfig",
+        "type": "object"
+      },
+      "DatabaseConnection": {
+        "additionalProperties": false,
+        "description": "Where a database tool connects. The password is the tool's secret.",
+        "properties": {
+          "database": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Database",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "port": {
+            "default": 5432,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "ssl": {
+            "default": "require",
+            "enum": [
+              "disable",
+              "require",
+              "verify-full"
+            ],
+            "title": "Ssl",
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "database",
+          "username"
+        ],
+        "title": "DatabaseConnection",
+        "type": "object"
+      },
+      "DatabaseToolSpec": {
+        "additionalProperties": false,
+        "description": "A read-only query the tool's owner writes; the model only supplies the {parameters},\nwhich are sent to the database as bound values, never as SQL.",
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/DatabaseConnection"
+          },
+          "description": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "engine": {
+            "const": "postgresql",
+            "default": "postgresql",
+            "title": "Engine",
+            "type": "string"
+          },
+          "filler_message": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filler Message"
+          },
+          "kind": {
+            "const": "database",
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_chars": {
+            "default": 2000,
+            "maximum": 20000.0,
+            "minimum": 100.0,
+            "title": "Max Chars",
+            "type": "integer"
+          },
+          "max_rows": {
+            "default": 20,
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Max Rows",
+            "type": "integer"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/ToolParameter"
+            },
+            "maxItems": 20,
+            "title": "Parameters",
+            "type": "array"
+          },
+          "query": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "default": 5,
+            "maximum": 30.0,
+            "minimum": 0.5,
+            "title": "Timeout Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "description",
+          "kind",
+          "connection",
+          "query"
+        ],
+        "title": "DatabaseToolSpec",
+        "type": "object"
+      },
       "DayCount": {
         "properties": {
           "count": {
@@ -1618,36 +1792,6 @@
         "title": "HealthOut",
         "type": "object"
       },
-      "HttpToolConfig": {
-        "additionalProperties": false,
-        "description": "An HTTP tool as the call used it (secrets are never part of it).",
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          },
-          "spec": {
-            "$ref": "#/components/schemas/HttpToolSpec"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "revision",
-          "spec"
-        ],
-        "title": "HttpToolConfig",
-        "type": "object"
-      },
       "HttpToolSpec": {
         "additionalProperties": false,
         "properties": {
@@ -1691,6 +1835,11 @@
             "maxItems": 20,
             "title": "Headers",
             "type": "array"
+          },
+          "kind": {
+            "const": "http",
+            "title": "Kind",
+            "type": "string"
           },
           "method": {
             "default": "GET",
@@ -1742,6 +1891,7 @@
         },
         "required": [
           "description",
+          "kind",
           "url"
         ],
         "title": "HttpToolSpec",
@@ -2790,7 +2940,22 @@
             ]
           },
           "spec": {
-            "$ref": "#/components/schemas/HttpToolSpec"
+            "discriminator": {
+              "mapping": {
+                "database": "#/components/schemas/DatabaseToolSpec",
+                "http": "#/components/schemas/HttpToolSpec"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HttpToolSpec"
+              },
+              {
+                "$ref": "#/components/schemas/DatabaseToolSpec"
+              }
+            ],
+            "title": "Spec"
           }
         },
         "required": [
@@ -2829,7 +2994,22 @@
             "type": "integer"
           },
           "spec": {
-            "$ref": "#/components/schemas/HttpToolSpec"
+            "discriminator": {
+              "mapping": {
+                "database": "#/components/schemas/DatabaseToolSpec",
+                "http": "#/components/schemas/HttpToolSpec"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HttpToolSpec"
+              },
+              {
+                "$ref": "#/components/schemas/DatabaseToolSpec"
+              }
+            ],
+            "title": "Spec"
           },
           "updated_at": {
             "format": "date-time",
@@ -3051,12 +3231,27 @@
           "spec": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/HttpToolSpec"
+                "discriminator": {
+                  "mapping": {
+                    "database": "#/components/schemas/DatabaseToolSpec",
+                    "http": "#/components/schemas/HttpToolSpec"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/HttpToolSpec"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DatabaseToolSpec"
+                  }
+                ]
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Spec"
           }
         },
         "title": "ToolUpdate",
@@ -5281,7 +5476,7 @@
     },
     "/api/tools/{tool_id}/test": {
       "post": {
-        "description": "Run the tool once with `arguments`, exactly as a call would (real request).",
+        "description": "Run the tool once with `arguments`, exactly as a call would (a real request or query).",
         "operationId": "test_tool_api_tools__tool_id__test_post",
         "parameters": [
           {

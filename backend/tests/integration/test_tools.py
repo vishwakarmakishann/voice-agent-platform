@@ -21,6 +21,7 @@ from voice_platform.tools.repository import load_call_tools
 # A public IP literal: passes the private-network check without DNS; requests never leave the
 # test because the API's tool client is replaced with a mock transport.
 ORDER_SPEC: dict[str, Any] = {
+    "kind": "http",
     "description": "Look up an order",
     "parameters": [{"name": "order_id", "description": "The order number"}],
     "url": "https://8.8.8.8/orders/{order_id}",
@@ -40,7 +41,7 @@ async def _create_tool(
 
 
 def _definition(tool_ids: list[str]) -> dict[str, Any]:
-    return agent_definition(http_tools=tool_ids).model_dump(mode="json")
+    return agent_definition(custom_tools=tool_ids).model_dump(mode="json")
 
 
 async def test_credentials_are_write_only_and_stored_encrypted(
@@ -181,7 +182,7 @@ async def test_published_agents_freeze_their_tools(
         )
         assert version is not None
         tool_ids = [uuid.UUID(tool["id"])]
-        definition = agent_definition(http_tools=tool_ids)
+        definition = agent_definition(custom_tools=tool_ids)
         frozen = (await load_call_tools(session, orgs["acme"].id, version, definition)).custom
         # The published version still uses the description it was published with...
         assert [t.snapshot.spec.description for t in frozen] == ["Look up an order"]

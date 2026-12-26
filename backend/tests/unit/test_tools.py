@@ -12,14 +12,16 @@ from cryptography.fernet import Fernet
 from livekit.agents import llm
 from pydantic import SecretStr, ValidationError
 
-from tests.factories import agent_settings
-from voice_platform.agent.http_tools import build_http_tools
-from voice_platform.tools.http import ToolOutcome, execute
+from voice_platform.agent.custom_tools import build_custom_tools
+from voice_platform.tools.arguments import ToolOutcome
+from voice_platform.tools.http import run_http
 from voice_platform.tools.repository import CallTool, ToolSnapshot
+from voice_platform.tools.runtime import ToolRuntime
 from voice_platform.tools.secrets import SecretBox, SecretsUnavailable
-from voice_platform.tools.spec import HttpToolSpec, ToolSecret
+from voice_platform.tools.spec import DatabaseToolSpec, HttpToolSpec, ToolSecret, parse_spec
 
 ORDER_TOOL: dict[str, Any] = {
+    "kind": "http",
     "description": "Look up an order",
     "parameters": [
         {"name": "order_id", "description": "The order number"},
@@ -74,12 +76,69 @@ def test_parameters_schema_is_what_the_model_sees() -> None:
 
 
 def test_secret_must_match_the_authentication() -> None:
-    ToolSecret(token="t").check_for("bearer")
-    ToolSecret(username="u", password="p").check_for("basic")
-    with pytest.raises(ValueError, match="needs password, username"):
-        ToolSecret(username="u").check_for("basic")
-    with pytest.raises(ValueError, match="needs nothing"):
-        ToolSecret(token="t").check_for("none")
+    ToolSecret(token="t").check_for(spec(auth={"type": "bearer"}))
+    ToolSecret(username="u", password="p").check_for(spec(auth={"type": "basic"}))
+    with pytest.raises(ValueError, match="are: password, username"):
+        ToolSecret(username="u").check_for(spec(auth={"type": "basic"}))
+    with pytest.raises(ValueError, match="are: nothing"):
+        ToolSecret(token="t").check_for(spec())
+    ToolSecret(password="p").check_for(database_spec())
+
+
+# -- database tool spec ---------------------------------------------------------------
+
+STOCK_TOOL: dict[str, Any] = {
+    "kind": "database",
+    "description": "Check stock",
+    "parameters": [
+        {"name": "product", "description": "Product name or SKU"},
+        {"name": "warehouse", "description": "Warehouse", "required": False},
+    ],
+    "connection": {"host": "db.example.com", "database": "shop", "username": "reader"},
+    "query": (
+        "SELECT name, quantity FROM inventory\n"
+        "WHERE name ILIKE '%' || {product} || '%' -- {not_a_placeholder}\n"
+        "  AND ({warehouse} IS NULL OR warehouse = {warehouse})\n"
+        "  AND note <> '{\"json\": 1}' AND tag <> $tag${product}$tag$;"
+    ),
+}
+
+
+def database_spec(**overrides: Any) -> DatabaseToolSpec:
+    return DatabaseToolSpec.model_validate({**STOCK_TOOL, **overrides})
+
+
+def test_database_queries_bind_parameters_and_ignore_quoted_text() -> None:
+    sql, order = database_spec().compiled()
+    assert order == ("product", "warehouse")
+    assert "ILIKE '%' || $1 || '%'" in sql and "($2 IS NULL OR warehouse = $2)" in sql
+    # Text inside literals, comments and dollar quotes is left alone; the trailing ; is dropped.
+    assert "-- {not_a_placeholder}" in sql and "$tag${product}$tag$" in sql
+    assert "'{\"json\": 1}'" in sql and not sql.endswith(";")
+
+
+@pytest.mark.parametrize(
+    ("query", "message"),
+    [
+        ("SELECT 1 FROM t WHERE name = '{product}'", "inside quotes"),
+        ("DELETE FROM t WHERE name = {product}", "must be a SELECT"),
+        ("SELECT {product}; DROP TABLE t", "single statement"),
+        ("SELECT {product}, {other}", "Unknown placeholder: {other}"),
+        ("SELECT 1", "not used in the query: product"),
+        ("SELECT {product} WHERE id = $1", r"instead of \$1"),
+    ],
+)
+def test_database_queries_that_cannot_work_are_refused(query: str, message: str) -> None:
+    parameters = [{"name": "product", "description": "Product"}]
+    with pytest.raises(ValidationError, match=message):
+        database_spec(query=query, parameters=parameters)
+
+
+def test_specs_are_told_apart_by_kind() -> None:
+    assert isinstance(parse_spec(STOCK_TOOL), DatabaseToolSpec)
+    assert isinstance(parse_spec(ORDER_TOOL), HttpToolSpec)
+    with pytest.raises(ValidationError):
+        parse_spec({**ORDER_TOOL, "kind": "ftp"})
 
 
 # -- secrets ------------------------------------------------------------------------
@@ -119,7 +178,7 @@ async def run(
         return response
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(record)) as client:
-        outcome = await execute(
+        outcome = await run_http(
             tool,
             secret,
             arguments,
@@ -234,9 +293,10 @@ async def test_worker_offers_each_tool_with_its_schema() -> None:
     )
     unreadable = CallTool(ToolSnapshot(uuid.uuid4(), "broken", 1, spec()), "not-a-ciphertext")
     async with httpx.AsyncClient() as client:
-        built = build_http_tools(
-            [tool, unreadable], secrets=box, client=client, settings=agent_settings(), runs={}
+        runtime = ToolRuntime(
+            http_client=client, allow_private_networks=False, max_response_bytes=1_000_000
         )
+        built = build_custom_tools([tool, unreadable], secrets=box, runtime=runtime, runs={})
     assert all(isinstance(t, llm.RawFunctionTool) for t in built)
     infos = [t.info for t in built if isinstance(t, llm.RawFunctionTool)]
     assert [i.name for i in infos] == ["lookup_order", "broken"]
