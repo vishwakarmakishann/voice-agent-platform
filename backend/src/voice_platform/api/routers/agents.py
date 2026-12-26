@@ -36,7 +36,12 @@ from voice_platform.config import ApiSettings
 from voice_platform.db.models import Agent, AgentVersion, User
 from voice_platform.providers import LLM_BUILDERS, STT_BUILDERS, TTS_BUILDERS
 from voice_platform.providers.catalog import CatalogError, ModelKind
-from voice_platform.tools.repository import ToolRepository, ToolSnapshot
+from voice_platform.tools.repository import (
+    FrozenTools,
+    ToolsUnavailable,
+    current_tools,
+    outdated_tools,
+)
 
 router = APIRouter(tags=["agents"])
 
@@ -69,24 +74,15 @@ def _check_deployment(definition: AgentDefinition, settings: ApiSettings) -> Non
         )
 
 
-async def _resolve_tools(repo: AgentRepository, definition: AgentDefinition) -> list[ToolSnapshot]:
-    """The definition's HTTP tools as they are now; 422 if any is gone or archived."""
-    tools = await ToolRepository(repo.db, repo.organization_id).active(definition.http_tools)
-    if any(tool_id not in tools for tool_id in definition.http_tools):
+async def _resolve_tools(repo: AgentRepository, definition: AgentDefinition) -> FrozenTools:
+    """The definition's tools as they are now; 422 if any is gone or archived."""
+    try:
+        return await current_tools(repo.db, repo.organization_id, definition)
+    except ToolsUnavailable as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Some selected tools no longer exist or are archived: remove them from the agent",
-        )
-    return [ToolSnapshot.of(tools[tool_id]) for tool_id in definition.http_tools]
-
-
-async def _outdated_tools(repo: AgentRepository, published: AgentVersion | None) -> list[uuid.UUID]:
-    """Tools the published version froze that have changed (or were archived) since."""
-    if published is None or not published.tool_snapshots:
-        return []
-    frozen = [ToolSnapshot.from_json(item) for item in published.tool_snapshots]
-    current = await ToolRepository(repo.db, repo.organization_id).active([t.id for t in frozen])
-    return [t.id for t in frozen if t.id not in current or current[t.id].revision != t.revision]
+        ) from exc
 
 
 async def _agent(repo: AgentRepository, agent_id: uuid.UUID) -> Agent:
@@ -148,11 +144,13 @@ async def _summary(repo: AgentRepository, agent: Agent) -> AgentSummary:
 async def _detail(repo: AgentRepository, agent: Agent) -> AgentDetail:
     published = await repo.published(agent)
     draft = await repo.draft(agent)
+    custom, builtins = await outdated_tools(repo.db, repo.organization_id, published)
     return AgentDetail(
         **(await _summary(repo, agent)).model_dump(),
         draft=_draft_out(draft) if draft else None,
         published=await _version_out(repo, published) if published else None,
-        outdated_tools=await _outdated_tools(repo, published),
+        outdated_tools=custom,
+        outdated_builtins=builtins,
     )
 
 
@@ -294,11 +292,11 @@ async def publish_draft(
     repo = AgentRepository(session, ctx.organization.id)
     agent = await _agent(repo, agent_id)
     draft = await repo.draft(agent)
-    snapshots: list[ToolSnapshot] = []
+    tools = FrozenTools(custom=[], builtins={})
     if draft is not None:  # keys may have been removed, tools changed, since the draft was saved
         definition = AgentDefinition.model_validate(draft.definition)
         _check_deployment(definition, settings)
-        snapshots = await _resolve_tools(repo, definition)
+        tools = await _resolve_tools(repo, definition)
     notes = body.notes.strip() if body.notes and body.notes.strip() else None
     with _rules():
         await repo.publish(
@@ -306,7 +304,8 @@ async def publish_draft(
             expected_revision=body.revision,
             notes=notes,
             user_id=ctx.user.id,
-            tool_snapshots=[snapshot.to_json() for snapshot in snapshots],
+            tool_snapshots=tools.custom_json(),
+            builtin_tool_settings=tools.builtins_json(),
         )
     return await _detail(repo, agent)
 

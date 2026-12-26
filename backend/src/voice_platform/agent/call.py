@@ -57,7 +57,7 @@ from voice_platform.enums import AnalysisStatus, CallChannel, CallStatus, EndRea
 from voice_platform.logging_setup import bind_call_id
 from voice_platform.providers import build_pipeline
 from voice_platform.storage import Storage, recording_key
-from voice_platform.tools.repository import CallTool, load_call_tools
+from voice_platform.tools.repository import CallTools, load_call_tools
 from voice_platform.tools.secrets import SecretBox
 
 logger = logging.getLogger(__name__)
@@ -159,7 +159,7 @@ class CallController:
         # Loaded from the agent version when the call starts.
         self.agent_id: uuid.UUID | None = None
         self.definition: AgentDefinition | None = None
-        self._call_tools: list[CallTool] = []
+        self._call_tools = CallTools(custom=[], builtins={})
         # HTTP tools: one client per call with tools (each tool sets its own timeout), and the
         # measurements of each tool call, keyed by the model's call id, until it is recorded.
         self._tool_client: httpx.AsyncClient | None = None
@@ -197,7 +197,7 @@ class CallController:
             )
             definition = AgentDefinition.model_validate(version.definition)
             self._call_tools = await load_call_tools(
-                session, self.organization_id, version, definition.http_tools
+                session, self.organization_id, version, definition
             )
         self.agent_id = agent.id
         return definition
@@ -205,7 +205,7 @@ class CallController:
     async def _start(self) -> None:
         definition = await self._load_definition()
         self.definition = definition
-        if self._call_tools:
+        if self._call_tools.custom:
             self._tool_client = httpx.AsyncClient()
         await self.ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
         self._events = EventPublisher(self.ctx.room)
@@ -239,8 +239,9 @@ class CallController:
                     revision=t.snapshot.revision,
                     spec=t.snapshot.spec,
                 )
-                for t in self._call_tools
+                for t in self._call_tools.custom
             ],
+            builtin_tool_settings=self._call_tools.builtins,
         )
         agent_id = self.agent_id
         # The call's start: transcript offsets are measured from it and it is stored as
@@ -285,10 +286,10 @@ class CallController:
             agent=Agent(
                 instructions=definition.prompt,
                 tools=[
-                    *build_tools(definition),
+                    *build_tools(definition, self._call_tools.builtins),
                     *(
                         build_http_tools(
-                            self._call_tools,
+                            self._call_tools.custom,
                             secrets=SecretBox(self.settings.secret_encryption_key),
                             client=self._tool_client,
                             settings=self.settings,

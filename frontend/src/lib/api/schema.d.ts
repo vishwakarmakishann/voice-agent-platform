@@ -494,6 +494,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tools/builtins/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Builtin Tool
+         * @description Change the organization's settings of a built-in tool (all fields empty: the defaults).
+         *     Agents already published keep the settings they froze until they are published again.
+         */
+        put: operations["update_builtin_tool_api_tools_builtins__key__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tools/{tool_id}": {
         parameters: {
             query?: never;
@@ -670,6 +691,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Outdated Builtins */
+            outdated_builtins: ("end_call" | "current_time")[];
             /** Outdated Tools */
             outdated_tools: string[];
             published: components["schemas"]["AgentVersionOut"] | null;
@@ -776,6 +799,8 @@ export interface components {
         };
         /** BuiltinToolOut */
         BuiltinToolOut: {
+            /** Default End Instructions */
+            default_end_instructions: string | null;
             /** Description */
             description: string;
             /** Function Name */
@@ -785,8 +810,23 @@ export interface components {
              * @enum {string}
              */
             key: "end_call" | "current_time";
+            /** Revision */
+            revision: number;
+            settings: components["schemas"]["BuiltinToolSettings"];
+            /** Summary */
+            summary: string;
             /** Title */
             title: string;
+        };
+        /**
+         * BuiltinToolSettings
+         * @description An organization's settings for one built-in tool; empty means the defaults.
+         */
+        BuiltinToolSettings: {
+            /** End Instructions */
+            end_instructions?: string | null;
+            /** Instructions */
+            instructions?: string | null;
         };
         /**
          * CallChannel
@@ -795,6 +835,13 @@ export interface components {
         CallChannel: "web" | "sip" | "other";
         /** CallConfig */
         CallConfig: {
+            /**
+             * Builtin Tool Settings
+             * @default {}
+             */
+            builtin_tool_settings: {
+                [key: string]: components["schemas"]["BuiltinToolSettings"];
+            };
             /**
              * Format Version
              * @default 1
@@ -2805,6 +2852,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BuiltinToolOut"][];
+                };
+            };
+        };
+    };
+    update_builtin_tool_api_tools_builtins__key__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: "end_call" | "current_time";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuiltinToolSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuiltinToolOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

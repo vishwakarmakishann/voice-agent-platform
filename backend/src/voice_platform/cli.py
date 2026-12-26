@@ -184,6 +184,7 @@ def _cmd_create_agent(args: argparse.Namespace) -> None:
     from voice_platform.db.engine import Database
     from voice_platform.db.models import Organization, OrganizationMember
     from voice_platform.enums import MemberRole
+    from voice_platform.tools.repository import current_tools
 
     definition = AgentDefinition.from_seed(AgentSeedSettings())
 
@@ -216,12 +217,14 @@ def _cmd_create_agent(args: argparse.Namespace) -> None:
                 draft = await repo.draft(agent)
                 if draft is None:
                     raise RuntimeError("A new agent always has a draft")
+                tools = await current_tools(session, organization.id, definition)
                 await repo.publish(
                     agent,
                     expected_revision=draft.revision,
                     notes="Created from the environment (create-agent)",
                     user_id=owner,
-                    tool_snapshots=[],
+                    tool_snapshots=tools.custom_json(),
+                    builtin_tool_settings=tools.builtins_json(),
                 )
         finally:
             await db.dispose()

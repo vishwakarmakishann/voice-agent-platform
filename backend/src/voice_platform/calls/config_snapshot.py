@@ -14,8 +14,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from voice_platform.agent_definitions.definition import AgentDefinition, TurnHandling
+from voice_platform.agent_definitions.definition import AgentDefinition, ToolName, TurnHandling
 from voice_platform.config import AgentSettings, LlmSpec, SttProvider, TtsProvider
+from voice_platform.tools.builtins import BuiltinToolSettings
 from voice_platform.tools.spec import HttpToolSpec
 
 
@@ -60,6 +61,8 @@ class CallConfig(_Frozen):
     livekit_cloud_inference: bool | None = None
     tools: list[str]
     http_tools: list[HttpToolConfig] = []  # empty in snapshots recorded before tools existed
+    # The organization's settings of the enabled built-in tools (empty: recorded before them).
+    builtin_tool_settings: dict[ToolName, BuiltinToolSettings] = {}
     timezone: str | None
     recording_enabled: bool
 
@@ -69,6 +72,7 @@ class CallConfig(_Frozen):
         definition: AgentDefinition,
         settings: AgentSettings,
         http_tools: list[HttpToolConfig] | None = None,
+        builtin_tool_settings: dict[ToolName, BuiltinToolSettings] | None = None,
     ) -> CallConfig:
         d = definition
         return cls(
@@ -90,6 +94,7 @@ class CallConfig(_Frozen):
             livekit_cloud_inference=settings.livekit_cloud_inference,
             tools=list(d.tools),
             http_tools=http_tools or [],
+            builtin_tool_settings=builtin_tool_settings or {},
             timezone=d.timezone,
             recording_enabled=d.recording_enabled,
         )

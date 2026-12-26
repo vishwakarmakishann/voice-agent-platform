@@ -9,6 +9,7 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
+from voice_platform.agent_definitions.definition import ToolName
 from voice_platform.api.deps import OrgCtx, OrgManager, SessionDep, SettingsDep
 from voice_platform.api.schemas import (
     BuiltinToolOut,
@@ -19,9 +20,19 @@ from voice_platform.api.schemas import (
     ToolUpdate,
 )
 from voice_platform.db.models import Tool
-from voice_platform.tools.builtins import BUILTIN_TOOLS
+from voice_platform.tools.builtins import (
+    BUILTIN_TOOLS,
+    BUILTINS_BY_KEY,
+    BuiltinTool,
+    BuiltinToolSettings,
+)
 from voice_platform.tools.http import execute
-from voice_platform.tools.repository import ToolConflict, ToolRepository
+from voice_platform.tools.repository import (
+    DEFAULT_BUILTIN,
+    BuiltinSnapshot,
+    ToolConflict,
+    ToolRepository,
+)
 from voice_platform.tools.secrets import SecretBox, SecretsUnavailable
 from voice_platform.tools.spec import AuthType, HttpToolSpec, ToolSecret
 
@@ -75,14 +86,38 @@ async def _tool(repo: ToolRepository, tool_id: uuid.UUID) -> Tool:
     return tool
 
 
+def _builtin_out(tool: BuiltinTool, snapshot: BuiltinSnapshot) -> BuiltinToolOut:
+    return BuiltinToolOut(
+        key=tool.key,
+        function_name=tool.function_name,
+        title=tool.title,
+        summary=tool.summary,
+        description=tool.description,
+        default_end_instructions=tool.default_end_instructions,
+        settings=snapshot.settings,
+        revision=snapshot.revision,
+    )
+
+
 @router.get("/builtins", response_model=list[BuiltinToolOut])
-async def list_builtin_tools(_: OrgCtx) -> list[BuiltinToolOut]:
-    return [
-        BuiltinToolOut(
-            key=t.key, function_name=t.function_name, title=t.title, description=t.description
-        )
-        for t in BUILTIN_TOOLS
-    ]
+async def list_builtin_tools(ctx: OrgCtx, session: SessionDep) -> list[BuiltinToolOut]:
+    settings = await ToolRepository(session, ctx.organization.id).builtin_settings()
+    return [_builtin_out(t, settings.get(t.key, DEFAULT_BUILTIN)) for t in BUILTIN_TOOLS]
+
+
+@router.put("/builtins/{key}", response_model=BuiltinToolOut)
+async def update_builtin_tool(
+    key: ToolName, body: BuiltinToolSettings, ctx: OrgManager, session: SessionDep
+) -> BuiltinToolOut:
+    """Change the organization's settings of a built-in tool (all fields empty: the defaults).
+    Agents already published keep the settings they froze until they are published again."""
+    try:
+        body.check_for(key)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    repo = ToolRepository(session, ctx.organization.id)
+    snapshot = await repo.set_builtin_settings(key, body, ctx.user.id)
+    return _builtin_out(BUILTINS_BY_KEY[key], snapshot)
 
 
 @router.get("", response_model=list[ToolOut])

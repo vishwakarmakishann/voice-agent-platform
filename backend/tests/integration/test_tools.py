@@ -181,17 +181,20 @@ async def test_published_agents_freeze_their_tools(
         )
         assert version is not None
         tool_ids = [uuid.UUID(tool["id"])]
-        frozen = await load_call_tools(session, orgs["acme"].id, version, tool_ids)
+        definition = agent_definition(http_tools=tool_ids)
+        frozen = (await load_call_tools(session, orgs["acme"].id, version, definition)).custom
         # The published version still uses the description it was published with...
         assert [t.snapshot.spec.description for t in frozen] == ["Look up an order"]
         assert frozen[0].snapshot.revision == 1 and frozen[0].secret_ciphertext
         # ...while a draft uses the tool as it is now.
         draft_agent = await AgentRepository(session, orgs["acme"].id).create(
-            "Draft only", agent_definition(http_tools=tool_ids), users["admin"].id
+            "Draft only", definition, users["admin"].id
         )
         draft_version = await AgentRepository(session, orgs["acme"].id).draft(draft_agent)
         assert draft_version is not None
-        current = await load_call_tools(session, orgs["acme"].id, draft_version, tool_ids)
+        current = (
+            await load_call_tools(session, orgs["acme"].id, draft_version, definition)
+        ).custom
         assert [t.snapshot.spec.description for t in current] == ["Find an order by number"]
 
     # Publishing again freezes the tool's current revision.
@@ -216,3 +219,73 @@ async def test_archived_tools_cannot_be_added_to_agents(
         json={"definition": _definition([tool["id"]]), "revision": None},
     )
     assert res.status_code == 422 and "archived" in res.text.lower()
+
+
+async def test_built_in_tools_are_customized_per_organization(
+    app_client: httpx.AsyncClient,
+    users: dict[str, User],
+    orgs: dict[str, Organization],
+    clean_db: Database,
+) -> None:
+    await login(app_client, "admin@example.com", ADMIN_PASSWORD)
+    defaults = {b["key"]: b for b in (await app_client.get("/api/tools/builtins")).json()}
+    assert defaults["end_call"]["revision"] == 0
+    assert defaults["end_call"]["settings"] == {"instructions": None, "end_instructions": None}
+    assert defaults["end_call"]["default_end_instructions"]
+
+    definition = agent_definition(tools=["end_call"])
+    created = await app_client.post(
+        "/api/agents", json={"name": "Hangs up", "definition": definition.model_dump(mode="json")}
+    )
+    url = f"/api/agents/{created.json()['id']}"
+    published = await app_client.post(f"{url}/publish", json={"revision": 1})
+    assert published.json()["outdated_builtins"] == []  # the defaults are frozen
+
+    end_call = "/api/tools/builtins/end_call"
+    changed = await app_client.put(
+        end_call, json={"instructions": " Confirm first. ", "end_instructions": "thank them"}
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["revision"] == 1
+    assert changed.json()["settings"]["instructions"] == "Confirm first."
+    same = await app_client.put(
+        end_call, json={"instructions": "Confirm first.", "end_instructions": "thank them"}
+    )
+    assert same.json()["revision"] == 1  # nothing changed, no new revision
+    wrong = await app_client.put(
+        "/api/tools/builtins/current_time", json={"end_instructions": "bye"}
+    )
+    assert wrong.status_code == 422
+    assert (await app_client.put("/api/tools/builtins/unknown", json={})).status_code == 422
+    assert (await app_client.get(url)).json()["outdated_builtins"] == ["end_call"]
+
+    # Published versions keep their frozen settings; a draft uses the current ones.
+    async with clean_db.session() as session:
+        version = await session.scalar(
+            select(AgentVersion).where(
+                AgentVersion.agent_id == uuid.UUID(created.json()["id"]),
+                AgentVersion.status == AgentVersionStatus.PUBLISHED,
+            )
+        )
+        assert version is not None
+        frozen = await load_call_tools(session, orgs["acme"].id, version, definition)
+        assert frozen.builtins["end_call"].end_instructions is None
+        draft_agent = await AgentRepository(session, orgs["acme"].id).create(
+            "Draft only", definition, users["admin"].id
+        )
+        draft = await AgentRepository(session, orgs["acme"].id).draft(draft_agent)
+        assert draft is not None
+        current = await load_call_tools(session, orgs["acme"].id, draft, definition)
+        assert current.builtins["end_call"].end_instructions == "thank them"
+
+    # Another organization still sees the defaults; viewers cannot change anything.
+    await login(app_client, "outsider@example.com", OTHER_PASSWORD)
+    theirs = {b["key"]: b for b in (await app_client.get("/api/tools/builtins")).json()}
+    assert theirs["end_call"]["revision"] == 0
+    await login(app_client, "viewer@example.com", VIEWER_PASSWORD)
+    assert (await app_client.put(end_call, json={})).status_code == 403
+
+    # Resetting to the defaults is a change too.
+    await login(app_client, "admin@example.com", ADMIN_PASSWORD)
+    reset = await app_client.put(end_call, json={})
+    assert reset.json()["revision"] == 2 and reset.json()["settings"]["instructions"] is None

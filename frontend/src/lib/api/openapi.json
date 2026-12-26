@@ -175,6 +175,17 @@
             "title": "Name",
             "type": "string"
           },
+          "outdated_builtins": {
+            "items": {
+              "enum": [
+                "end_call",
+                "current_time"
+              ],
+              "type": "string"
+            },
+            "title": "Outdated Builtins",
+            "type": "array"
+          },
           "outdated_tools": {
             "items": {
               "format": "uuid",
@@ -232,7 +243,8 @@
           "updated_at",
           "draft",
           "published",
-          "outdated_tools"
+          "outdated_tools",
+          "outdated_builtins"
         ],
         "title": "AgentDetail",
         "type": "object"
@@ -492,6 +504,17 @@
       },
       "BuiltinToolOut": {
         "properties": {
+          "default_end_instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default End Instructions"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -508,6 +531,17 @@
             "title": "Key",
             "type": "string"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/BuiltinToolSettings"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -517,9 +551,45 @@
           "key",
           "function_name",
           "title",
-          "description"
+          "summary",
+          "description",
+          "default_end_instructions",
+          "settings",
+          "revision"
         ],
         "title": "BuiltinToolOut",
+        "type": "object"
+      },
+      "BuiltinToolSettings": {
+        "additionalProperties": false,
+        "description": "An organization's settings for one built-in tool; empty means the defaults.",
+        "properties": {
+          "end_instructions": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Instructions"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          }
+        },
+        "title": "BuiltinToolSettings",
         "type": "object"
       },
       "CallChannel": {
@@ -534,6 +604,20 @@
       "CallConfig": {
         "additionalProperties": false,
         "properties": {
+          "builtin_tool_settings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BuiltinToolSettings"
+            },
+            "default": {},
+            "propertyNames": {
+              "enum": [
+                "end_call",
+                "current_time"
+              ]
+            },
+            "title": "Builtin Tool Settings",
+            "type": "object"
+          },
           "format_version": {
             "const": 1,
             "default": 1,
@@ -5038,6 +5122,63 @@
           }
         },
         "summary": "List Builtin Tools",
+        "tags": [
+          "tools"
+        ]
+      }
+    },
+    "/api/tools/builtins/{key}": {
+      "put": {
+        "description": "Change the organization's settings of a built-in tool (all fields empty: the defaults).\nAgents already published keep the settings they froze until they are published again.",
+        "operationId": "update_builtin_tool_api_tools_builtins__key__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "enum": [
+                "end_call",
+                "current_time"
+              ],
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuiltinToolSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuiltinToolOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Builtin Tool",
         "tags": [
           "tools"
         ]

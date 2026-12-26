@@ -25,6 +25,7 @@ from voice_platform.enums import (
     Sentiment,
     TurnRole,
 )
+from voice_platform.tools.builtins import BuiltinToolSettings
 from voice_platform.tools.spec import TOOL_NAME_PATTERN, HttpToolSpec, ToolSecret
 
 
@@ -311,6 +312,8 @@ class AgentDetail(AgentSummary):
     # Tools of the published version that changed (or were archived) since it was published:
     # publish again to use their current definitions.
     outdated_tools: list[uuid.UUID]
+    # Built-in tools whose organization settings changed since it was published.
+    outdated_builtins: list[ToolName]
 
 
 class AgentCreate(BaseModel):
@@ -367,7 +370,14 @@ class BuiltinToolOut(BaseModel):
     key: ToolName  # what an agent definition lists in `tools`
     function_name: str
     title: str
+    summary: str
+    # What the model is told; the organization's instructions are added after it.
     description: str
+    # End call: what the agent does before hanging up when settings say nothing.
+    default_end_instructions: str | None
+    settings: BuiltinToolSettings
+    # 0 until the organization changes the settings.
+    revision: int
 
 
 class ToolOut(BaseModel):

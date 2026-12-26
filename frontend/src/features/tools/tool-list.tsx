@@ -10,6 +10,8 @@ import { api, unwrap } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
+import { BuiltinTools } from "./builtin-tools";
+
 export function ToolList() {
   const { canManage } = useAuth();
   const [showArchived, setShowArchived] = useState(false);
@@ -17,7 +19,6 @@ export function ToolList() {
     async () => unwrap(await api.GET("/api/tools", { params: { query: { include_archived: showArchived } } })),
     `tools:${showArchived}`,
   );
-  const builtins = useAsync(async () => unwrap(await api.GET("/api/tools/builtins")), "tools:builtins");
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
@@ -90,18 +91,7 @@ export function ToolList() {
           </table>
         )}
       </Card>
-      <Card>
-        <CardHeader title="Built-in tools" />
-        {builtins.error && <ErrorNotice error={builtins.error} onRetry={builtins.reload} />}
-        <ul className="divide-y divide-line text-sm">
-          {builtins.data?.map((tool) => (
-            <li key={tool.key} className="px-5 py-3">
-              <span className="font-medium text-ink">{tool.title}</span>
-              <span className="block text-xs text-ink-3">{tool.description}</span>
-            </li>
-          ))}
-        </ul>
-      </Card>
+      <BuiltinTools />
     </div>
   );
 }

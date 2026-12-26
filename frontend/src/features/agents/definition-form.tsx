@@ -310,6 +310,7 @@ function AgentTools({
   builtins,
   httpTools,
   outdated,
+  outdatedBuiltins,
   readOnly,
   onBuiltinsChange,
   onHttpToolsChange,
@@ -317,6 +318,7 @@ function AgentTools({
   builtins: BuiltinKey[];
   httpTools: string[];
   outdated: string[];
+  outdatedBuiltins: BuiltinKey[];
   readOnly: boolean;
   onBuiltinsChange: (next: BuiltinKey[]) => void;
   onHttpToolsChange: (next: string[]) => void;
@@ -344,8 +346,11 @@ function AgentTools({
             className="mt-0.5 size-4"
           />
           <span>
-            <span className="font-medium text-ink">{tool.title}</span>
-            <span className="block text-xs text-ink-3">{tool.description}</span>
+            <span className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium text-ink">{tool.title}</span>
+              {outdatedBuiltins.includes(tool.key) && <Badge tone="warn">Changed since publish</Badge>}
+            </span>
+            <span className="block text-xs text-ink-3">{tool.summary}</span>
           </span>
         </label>
       ))}
@@ -391,6 +396,7 @@ export function DefinitionForm({
   providers,
   readOnly,
   outdatedTools = [],
+  outdatedBuiltins = [],
   onChange,
 }: {
   value: AgentDefinition;
@@ -398,6 +404,8 @@ export function DefinitionForm({
   readOnly: boolean;
   /** Tools of the shown published version that changed since it was published. */
   outdatedTools?: string[];
+  /** Built-in tools whose organization settings changed since the shown version was published. */
+  outdatedBuiltins?: BuiltinKey[];
   /** Not needed when read-only. */
   onChange?: (next: AgentDefinition) => void;
 }) {
@@ -616,6 +624,7 @@ export function DefinitionForm({
           builtins={value.tools ?? []}
           httpTools={value.http_tools ?? []}
           outdated={outdatedTools}
+          outdatedBuiltins={outdatedBuiltins}
           readOnly={readOnly}
           onBuiltinsChange={(next) => set("tools", next)}
           onHttpToolsChange={(next) => set("http_tools", next)}
