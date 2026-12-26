@@ -872,6 +872,8 @@ export interface components {
             stt_failure_message: string | null;
             /** Timezone */
             timezone: string | null;
+            /** Tool Filler Delay Seconds */
+            tool_filler_delay_seconds?: number | null;
             /** Tools */
             tools: string[];
             tts: components["schemas"]["TtsConfig"];

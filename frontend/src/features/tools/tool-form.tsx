@@ -226,7 +226,7 @@ function FillerField({
   onChange: (next: string | null) => void;
 }) {
   return (
-    <Field id="tool-filler" label="Say while waiting (optional)" hint="Spoken as soon as the tool starts, e.g. “One moment, let me check.”">
+    <Field id="tool-filler" label="Say while waiting (optional)" hint="Spoken only if the tool is still working after a moment (TOOL_FILLER_DELAY_SECONDS), e.g. “One moment, let me check.”">
       <input
         id="tool-filler"
         maxLength={300}
