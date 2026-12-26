@@ -18,14 +18,16 @@ from livekit.agents import (
 from livekit.agents.stt import STTError
 from livekit.agents.voice.events import CloseReason, ErrorEvent
 
-from tests.factories import agent_settings
+from tests.factories import agent_definition, agent_settings
 from voice_platform.agent.call import (
     _CLOSE_REASON_OUTCOME,
     CallController,
     JobMetadata,
     parse_job_metadata,
+    turn_handling_kwargs,
 )
 from voice_platform.agent.tools import build_tools, spoken_time
+from voice_platform.agent_definitions.definition import TurnHandling
 from voice_platform.enums import CallChannel, CallStatus, EndReason
 from voice_platform.providers import build_pipeline, plugin_modules
 
@@ -34,33 +36,34 @@ def test_every_close_reason_has_an_outcome() -> None:
     assert set(_CLOSE_REASON_OUTCOME) == set(CloseReason)
 
 
-def test_job_metadata_names_the_call_and_its_organization() -> None:
-    call_id, org_id = uuid.uuid4(), uuid.uuid4()
-    raw = json.dumps({"call_id": str(call_id), "organization_id": str(org_id), "channel": "web"})
-    assert parse_job_metadata(raw) == JobMetadata(call_id, org_id, CallChannel.WEB)
-    without_org = json.dumps({"call_id": str(call_id), "channel": "web"})
-    for invalid in (None, "", "not json", json.dumps({"channel": "web"}), without_org):
+def test_job_metadata_names_the_call_organization_and_agent_version() -> None:
+    call_id, org_id, version_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    fields = {
+        "call_id": str(call_id),
+        "organization_id": str(org_id),
+        "agent_version_id": str(version_id),
+        "channel": "web",
+    }
+    assert parse_job_metadata(json.dumps(fields)) == JobMetadata(
+        call_id, org_id, version_id, CallChannel.WEB
+    )
+    incomplete = [json.dumps({k: v for k, v in fields.items() if k != key}) for key in fields]
+    for invalid in (None, "", "not json", *incomplete[:3]):
         assert parse_job_metadata(invalid) is None
 
 
-def _turn_kwargs(**overrides: Any) -> dict[str, Any]:
-    controller = CallController.__new__(CallController)
-    controller.settings = agent_settings(**overrides)
-    return controller._turn_handling_kwargs()
-
-
 def test_turn_handling_uses_sdk_defaults_when_unset() -> None:
-    assert _turn_kwargs() == {}
+    assert turn_handling_kwargs(TurnHandling()) == {}
 
 
 def test_turn_handling_passes_only_configured_values() -> None:
-    kwargs = _turn_kwargs(
+    turn = TurnHandling(
         turn_detection="vad",
         endpointing_min_delay=0.3,
         interruption_mode="vad",
         preemptive_generation=True,
     )
-    assert kwargs == {
+    assert turn_handling_kwargs(turn) == {
         "turn_handling": {
             "turn_detection": "vad",
             "endpointing": {"min_delay": 0.3},
@@ -70,24 +73,31 @@ def test_turn_handling_passes_only_configured_values() -> None:
     }
 
 
-def test_providers_registry_builds_pipeline() -> None:
+def test_pipeline_is_built_from_the_agent_definition() -> None:
     settings = agent_settings()
-    pipeline = build_pipeline(settings)
+    pipeline = build_pipeline(agent_definition(), settings)
     assert (pipeline.llm_ref.provider, pipeline.llm_ref.model) == ("groq", "test-model")
     assert plugin_modules(settings) == ["livekit.plugins.deepgram", "livekit.plugins.groq"]
 
 
-def test_fallback_chain_uses_livekit_fallback_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(
-        "LLM_FALLBACKS",
-        '[{"provider": "google", "model": "gemini-2.5-flash", "thinking_budget": 0}]',
+def test_pipeline_refuses_providers_without_a_key() -> None:
+    definition = agent_definition(llm=[{"provider": "google", "model": "gemini-2.5-flash"}])
+    with pytest.raises(ValueError, match="google"):
+        build_pipeline(definition, agent_settings(google_api_key=None))
+
+
+def test_fallback_chain_uses_livekit_fallback_adapter() -> None:
+    definition = agent_definition(
+        llm=[
+            {"provider": "groq", "model": "test-model"},
+            {"provider": "google", "model": "gemini-2.5-flash", "thinking_budget": 0},
+        ]
     )
     settings = agent_settings(google_api_key="g")
-    pipeline = build_pipeline(settings)
+    pipeline = build_pipeline(definition, settings)
     assert isinstance(pipeline.llm, llm.FallbackAdapter)
-    assert (
-        pipeline.llm_ref.model == "test-model"
-    )  # the primary; the answering model is recorded later
+    # The primary; the model that actually answered is recorded when the call ends.
+    assert pipeline.llm_ref.model == "test-model"
     assert "livekit.plugins.google" in plugin_modules(settings)
 
 
@@ -100,8 +110,7 @@ def test_current_time_is_spoken_on_a_12_hour_clock() -> None:
 
 
 def test_current_time_tool_is_built_when_enabled() -> None:
-    settings = agent_settings(agent_tools="current_time", agent_timezone="Asia/Kolkata")
-    (tool,) = build_tools(settings)
+    (tool,) = build_tools(agent_definition(tools=["current_time"], timezone="Asia/Kolkata"))
     assert isinstance(tool, llm.FunctionTool)
     assert tool.info.name == "get_current_time"
 
@@ -111,12 +120,16 @@ def test_current_time_tool_is_built_when_enabled() -> None:
 STT_FAILURE_MESSAGE = "Sorry, I can't hear you right now."
 
 
-def _live_controller(*, caller_present: bool = True, **overrides: Any) -> CallController:
+def _live_controller(
+    *,
+    caller_present: bool = True,
+    stt_failure_message: str | None = STT_FAILURE_MESSAGE,
+    **settings: Any,
+) -> CallController:
     """A controller in the middle of a call, with LiveKit's session and room replaced by mocks."""
     controller = CallController.__new__(CallController)
-    controller.settings = agent_settings(
-        **{"agent_stt_failure_message": STT_FAILURE_MESSAGE, **overrides}
-    )
+    controller.settings = agent_settings(**settings)
+    controller.definition = agent_definition(stt_failure_message=stt_failure_message)
     controller.call_id = uuid.uuid4()
     controller.writer = MagicMock()
     controller.session = MagicMock()
@@ -160,7 +173,7 @@ async def test_unrecoverable_stt_error_tells_the_caller_and_ends_the_call() -> N
 
 
 async def test_stt_failure_without_message_ends_the_call_silently() -> None:
-    controller = _live_controller(agent_stt_failure_message=None)
+    controller = _live_controller(stt_failure_message=None)
     controller._on_error(_stt_error(recoverable=False))
     assert controller._stt_failure_task is not None
     await controller._stt_failure_task

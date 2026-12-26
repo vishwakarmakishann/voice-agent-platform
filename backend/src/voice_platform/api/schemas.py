@@ -6,12 +6,15 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from voice_platform.agent_definitions.definition import AgentDefinition
 from voice_platform.auth.passwords import MIN_PASSWORD_LENGTH
 from voice_platform.calls.config_snapshot import CallConfig
+from voice_platform.config import LlmProvider, SttProvider, TtsProvider
 from voice_platform.db.models import SLUG_PATTERN
 from voice_platform.enums import (
+    AgentVersionStatus,
     AnalysisStatus,
     CallChannel,
     CallStatus,
@@ -123,6 +126,12 @@ class MemberUpdate(BaseModel):
 # -- calls --------------------------------------------------------------------
 
 
+class StartCallRequest(BaseModel):
+    agent_id: uuid.UUID
+    # Call the agent's current draft instead of its published version (owners and admins).
+    draft: bool = False
+
+
 class StartCallResponse(BaseModel):
     call_id: uuid.UUID
     room_name: str
@@ -132,6 +141,8 @@ class StartCallResponse(BaseModel):
 
 class CallSummary(_Out):
     id: uuid.UUID
+    agent_id: uuid.UUID | None
+    agent_name: str | None
     channel: CallChannel
     status: CallStatus
     end_reason: EndReason | None
@@ -207,6 +218,9 @@ class CallDetail(CallSummary):
     turns: list[TurnOut]
     tool_calls: list[ToolCallOut]
     errors: list[CallErrorOut]
+    # The agent version that took the call: its number once published, None for a discarded draft.
+    agent_version_number: int | None
+    agent_version_status: AgentVersionStatus | None
     # The agent configuration the call ran with; None for calls recorded before it was captured.
     config: CallConfig | None
 
@@ -240,3 +254,82 @@ class StatsOut(BaseModel):
 
 class HealthOut(BaseModel):
     status: str
+
+
+# -- agents -------------------------------------------------------------------------
+
+
+def _strip(value: object) -> object:
+    return value.strip() if isinstance(value, str) else value
+
+
+class ProvidersOut(BaseModel):
+    """Providers an agent may use: supported and with an API key configured."""
+
+    stt: list[SttProvider]
+    llm: list[LlmProvider]
+    tts: list[TtsProvider]
+
+
+class AgentVersionSummary(BaseModel):
+    version_number: int
+    notes: str | None
+    published_at: datetime
+    published_by: str | None
+
+
+class AgentVersionOut(AgentVersionSummary):
+    definition: AgentDefinition
+
+
+class AgentDraftOut(BaseModel):
+    # Send back when saving, publishing or discarding: a stale revision means someone else saved.
+    revision: int
+    definition: AgentDefinition
+    updated_at: datetime
+
+
+class AgentSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    archived: bool
+    published_version_number: int | None
+    published_at: datetime | None
+    has_draft: bool
+    updated_at: datetime
+
+
+class AgentDetail(AgentSummary):
+    draft: AgentDraftOut | None
+    published: AgentVersionOut | None
+
+
+class AgentCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    definition: AgentDefinition
+
+    _strip_name = field_validator("name", mode="before")(_strip)
+
+
+class AgentUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    archived: bool | None = None
+
+    _strip_name = field_validator("name", mode="before")(_strip)
+
+
+class DraftSave(BaseModel):
+    definition: AgentDefinition
+    # The draft revision the editor started from; None when the agent had no draft.
+    revision: int | None
+
+
+class PublishRequest(BaseModel):
+    revision: int
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class RestoreRequest(BaseModel):
+    """Make a published version the draft. `revision`: the current draft's, if there is one."""
+
+    revision: int | None

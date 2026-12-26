@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import asyncio
 import os
+import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 import pytest
 from sqlalchemy import text
 
-from tests.factories import api_settings
+from tests.factories import agent_definition, api_settings
+from voice_platform.agent_definitions.repository import AgentRepository
 from voice_platform.auth.passwords import hash_password
 from voice_platform.config import ApiSettings
 from voice_platform.db.engine import Database
@@ -74,7 +77,7 @@ async def clean_db(db: Database) -> Database:
         await session.execute(
             text(
                 "TRUNCATE call_errors, call_tool_calls, call_turns, calls, call_config_snapshots,"
-                " user_sessions, organization_members, users, organizations"
+                " agent_versions, agents, user_sessions, organization_members, users, organizations"
             )
         )
     return db
@@ -136,6 +139,31 @@ async def users(clean_db: Database, orgs: dict[str, Organization]) -> dict[str, 
             clean_db, "platform@example.com", OTHER_PASSWORD, platform_admin=True
         ),
     }
+
+
+@dataclass(frozen=True)
+class AgentRef:
+    id: uuid.UUID
+    version_id: uuid.UUID  # the published version
+
+
+@pytest.fixture
+async def agents(
+    clean_db: Database, orgs: dict[str, Organization], users: dict[str, User]
+) -> dict[str, AgentRef]:
+    """A published agent in each organization, created by its owner."""
+    created: dict[str, AgentRef] = {}
+    for slug, owner in (("acme", users["admin"]), ("globex", users["outsider"])):
+        async with clean_db.session() as session:
+            repo = AgentRepository(session, orgs[slug].id)
+            agent = await repo.create("Support", agent_definition(), owner.id)
+            draft = await repo.draft(agent)
+            assert draft is not None
+            version = await repo.publish(
+                agent, expected_revision=draft.revision, notes=None, user_id=owner.id
+            )
+            created[slug] = AgentRef(agent.id, version.id)
+    return created
 
 
 @pytest.fixture

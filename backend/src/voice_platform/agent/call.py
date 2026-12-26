@@ -44,6 +44,8 @@ from livekit.agents.voice.events import (
 from voice_platform.agent.events import EventPublisher
 from voice_platform.agent.persistence import CallWriter
 from voice_platform.agent.tools import build_tools
+from voice_platform.agent_definitions.definition import AgentDefinition, TurnHandling
+from voice_platform.agent_definitions.repository import load_version_for_call
 from voice_platform.calls.config_snapshot import CallConfig
 from voice_platform.calls.repository import CallOutcome, CallRepository, TurnData
 from voice_platform.config import AgentSettings
@@ -78,15 +80,14 @@ def _ms(seconds: float | None) -> float | None:
 class JobMetadata:
     call_id: uuid.UUID
     organization_id: uuid.UUID
+    agent_version_id: uuid.UUID
     channel: CallChannel
 
 
 def parse_job_metadata(raw: str | None) -> JobMetadata | None:
-    """The call and organization a job belongs to, or None if the metadata does not say.
-
-    The API dispatches web calls with {"call_id", "organization_id", "channel"}; telephony
-    dispatch will do the same. A job without them cannot be attributed to an organization.
-    """
+    """The call, organization and agent version a job is for, or None if the metadata does not
+    say. The API dispatches web calls with {"call_id", "organization_id", "agent_version_id",
+    "channel"}; telephony dispatch will do the same."""
     if not raw:
         return None
     try:
@@ -94,10 +95,41 @@ def parse_job_metadata(raw: str | None) -> JobMetadata | None:
         return JobMetadata(
             call_id=uuid.UUID(str(data["call_id"])),
             organization_id=uuid.UUID(str(data["organization_id"])),
+            agent_version_id=uuid.UUID(str(data["agent_version_id"])),
             channel=CallChannel(data.get("channel", CallChannel.WEB.value)),
         )
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def turn_handling_kwargs(turn: TurnHandling) -> dict[str, Any]:
+    """AgentSession arguments for the configured turn handling; unset values keep SDK defaults."""
+    options: dict[str, Any] = {}
+    if turn.turn_detection is not None:
+        options["turn_detection"] = turn.turn_detection
+    endpointing = {
+        k: v
+        for k, v in (
+            ("min_delay", turn.endpointing_min_delay),
+            ("max_delay", turn.endpointing_max_delay),
+        )
+        if v is not None
+    }
+    if endpointing:
+        options["endpointing"] = endpointing
+    interruption = {
+        k: v
+        for k, v in (
+            ("mode", turn.interruption_mode),
+            ("min_duration", turn.interruption_min_duration),
+        )
+        if v is not None
+    }
+    if interruption:
+        options["interruption"] = interruption
+    if turn.preemptive_generation is not None:
+        options["preemptive_generation"] = {"enabled": turn.preemptive_generation}
+    return {"turn_handling": options} if options else {}
 
 
 class CallController:
@@ -109,7 +141,11 @@ class CallController:
         self.storage = storage
         self.call_id = metadata.call_id
         self.organization_id = metadata.organization_id
+        self.agent_version_id = metadata.agent_version_id
         self.channel = metadata.channel
+        # Loaded from the agent version when the call starts.
+        self.agent_id: uuid.UUID | None = None
+        self.definition: AgentDefinition | None = None
         self.db = Database(settings, pool_size=1, max_overflow=1)
         self.writer = CallWriter(self.db, self.call_id)
         self.session: AgentSession | None = None
@@ -136,7 +172,17 @@ class CallController:
             logger.exception("Call failed to start")
             raise
 
+    async def _load_definition(self) -> AgentDefinition:
+        async with self.db.session() as session:
+            agent, version = await load_version_for_call(
+                session, self.agent_version_id, self.organization_id
+            )
+        self.agent_id = agent.id
+        return AgentDefinition.model_validate(version.definition)
+
     async def _start(self) -> None:
+        definition = await self._load_definition()
+        self.definition = definition
         await self.ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
         self._events = EventPublisher(self.ctx.room)
         participant = await self.ctx.wait_for_participant()
@@ -146,7 +192,7 @@ class CallController:
             else self.channel
         )
 
-        pipeline = build_pipeline(self.settings)
+        pipeline = build_pipeline(definition, self.settings)
         models = {
             "stt_provider": pipeline.stt_ref.provider,
             "stt_model": pipeline.stt_ref.model,
@@ -158,9 +204,9 @@ class CallController:
         room_name = self.ctx.room.name
         identity = participant.identity
         self._caller_identity = identity
-        instructions = self.settings.agent_prompt_file.read_text(encoding="utf-8").strip()
-        # Recorded from the same prompt text the session gets, so the call can be reproduced.
-        config = CallConfig.from_settings(self.settings, instructions)
+        # Recorded from the same definition the session runs, so the call can be reproduced.
+        config = CallConfig.from_definition(definition, self.settings)
+        agent_id = self.agent_id
 
         async def write_start(repo: CallRepository) -> None:
             await repo.start_call(
@@ -168,6 +214,8 @@ class CallController:
                 room_name=room_name,
                 channel=channel,
                 organization_id=self.organization_id,
+                agent_id=agent_id,
+                agent_version_id=self.agent_version_id,
                 participant_identity=identity,
                 models=models,
                 config=config,
@@ -183,7 +231,7 @@ class CallController:
             tts=pipeline.tts,
             vad=self.ctx.proc.userdata["vad"],
             **self._conn_options_kwargs(),
-            **self._turn_handling_kwargs(),
+            **turn_handling_kwargs(definition.turn_handling),
         )
         self.session = session
         session.on("conversation_item_added", self._on_item_added)
@@ -192,7 +240,7 @@ class CallController:
         session.on("close", self._on_close)
 
         await session.start(
-            agent=Agent(instructions=instructions, tools=build_tools(self.settings)),
+            agent=Agent(instructions=definition.prompt, tools=build_tools(definition)),
             room=self.ctx.room,
             room_options=room_io.RoomOptions(
                 participant_identity=identity,
@@ -200,14 +248,14 @@ class CallController:
                 delete_room_on_close=True,
             ),
             record=RecordingOptions(
-                audio=self.settings.recording_enabled, transcript=False, traces=False, logs=False
+                audio=definition.recording_enabled, transcript=False, traces=False, logs=False
             ),
         )
         logger.info("Call started", extra={"room": room_name, "channel": channel.value})
-        if self.settings.agent_greeting:
+        if definition.greeting:
             # Interruptible like any speech: if the caller talks first, the agent listens instead
             # of talking over them, and LiveKit resumes speech after false interruptions (noise).
-            session.say(self.settings.agent_greeting)
+            session.say(definition.greeting)
 
     def _conn_options_kwargs(self) -> dict[str, Any]:
         s = self.settings
@@ -224,35 +272,6 @@ class CallController:
             max_retry=s.stt_max_retries if s.stt_max_retries is not None else default.max_retry,
         )
         return {"conn_options": SessionConnectOptions(stt_conn_options=stt_conn_options)}
-
-    def _turn_handling_kwargs(self) -> dict[str, Any]:
-        s = self.settings
-        turn_handling: dict[str, Any] = {}
-        if s.turn_detection is not None:
-            turn_handling["turn_detection"] = s.turn_detection
-        endpointing = {
-            k: v
-            for k, v in (
-                ("min_delay", s.endpointing_min_delay),
-                ("max_delay", s.endpointing_max_delay),
-            )
-            if v is not None
-        }
-        if endpointing:
-            turn_handling["endpointing"] = endpointing
-        interruption = {
-            k: v
-            for k, v in (
-                ("mode", s.interruption_mode),
-                ("min_duration", s.interruption_min_duration),
-            )
-            if v is not None
-        }
-        if interruption:
-            turn_handling["interruption"] = interruption
-        if s.preemptive_generation is not None:
-            turn_handling["preemptive_generation"] = {"enabled": s.preemptive_generation}
-        return {"turn_handling": turn_handling} if turn_handling else {}
 
     # ----------------------------------------------------------------- events
 
@@ -368,7 +387,8 @@ class CallController:
 
     async def _say_and_end(self, session: AgentSession) -> None:
         try:
-            if message := self.settings.agent_stt_failure_message:
+            message = self.definition.stt_failure_message if self.definition else None
+            if message:
                 # Not interruptible: the caller can't be understood, so there is nothing to answer.
                 await session.say(message, allow_interruptions=False)
         except Exception:
@@ -470,7 +490,7 @@ class CallController:
             outcome.llm_model = ", ".join(model for _, model in llm_used)
 
     async def _store_recording(self, outcome: CallOutcome) -> None:
-        if not self.settings.recording_enabled:
+        if self.definition is None or not self.definition.recording_enabled:
             return
         source = self.ctx.session_directory / _RECORDING_FILENAME
         if not source.is_file() or source.stat().st_size == 0:

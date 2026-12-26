@@ -12,7 +12,16 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from voice_platform.api.ratelimit import RateLimiter
-from voice_platform.api.routers import auth, calls, health, organizations, stats, users, webhooks
+from voice_platform.api.routers import (
+    agents,
+    auth,
+    calls,
+    health,
+    organizations,
+    stats,
+    users,
+    webhooks,
+)
 from voice_platform.config import ApiSettings, get_api_settings
 from voice_platform.db.engine import Database
 from voice_platform.logging_setup import configure_logging
@@ -91,6 +100,6 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         response.headers["x-request-id"] = request_id
         return response
 
-    for module in (health, auth, organizations, users, calls, stats, webhooks):
+    for module in (health, auth, organizations, users, agents, calls, stats, webhooks):
         app.include_router(module.router)
     return app

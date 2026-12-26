@@ -40,6 +40,7 @@ cp .env.example .env               # add DEEPGRAM_API_KEY and GROQ_API_KEY (or G
 make docker-up                     # builds and starts postgres, livekit, api, agent, analytics, web
 make docker-user EMAIL=you@example.com   # your platform-admin account (asks for a password)
 make docker-org NAME="Acme" SLUG=acme OWNER=you@example.com   # your first organization
+make docker-seed-agent ORG=acme NAME="Support agent"        # its first agent, from .env
 ```
 
 Open <http://localhost:3000> and sign in. Stop with `make docker-down` (data is kept in volumes).
@@ -62,6 +63,7 @@ make setup                         # creates .env, installs backend + frontend d
 make migrate
 make user EMAIL=you@example.com                       # platform admin (asks for a password)
 make org NAME="Acme" SLUG=acme OWNER=you@example.com  # you become its owner
+make seed-agent ORG=acme NAME="Support agent"         # its first agent, from .env
 
 # 4. Run everything in one terminal
 make dev
@@ -94,8 +96,10 @@ CI runs all of the above plus Docker image builds on every pull request.
 
 ## Configuration
 
-Everything is configured through environment variables; [.env.example](.env.example) documents
-every setting. Processes validate their settings at startup and refuse to start on missing or
+Infrastructure (database, LiveKit, provider API keys, ports) is configured through environment
+variables; [.env.example](.env.example) documents every setting. **Agents** (prompt, greeting,
+models, voice, tools, turn handling) are configured per organization in the dashboard, with
+versions; the agent variables in `.env` are only read once, by `make seed-agent`. Processes validate their settings at startup and refuse to start on missing or
 invalid values. `APP_ENV=production` additionally refuses LiveKit dev credentials and enables
 secure cookies.
 

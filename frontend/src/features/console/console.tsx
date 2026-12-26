@@ -9,12 +9,17 @@ import {
 } from "@livekit/components-react";
 import { ConnectionState } from "livekit-client";
 import { ArrowUp, Mic, MicOff, Phone, PhoneOff, TriangleAlert, Wrench } from "lucide-react";
+import Link from "next/link";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
-import { Badge, Card, cx, ErrorNotice } from "@/components/ui";
+import { useAuth } from "@/components/auth-provider";
+import { Badge, Card, cx, ErrorNotice, inputClass, Spinner } from "@/components/ui";
+import { type ConsoleTarget, readConsoleTarget, writeConsoleTarget } from "@/features/agents/console-target";
+import { type AgentSummary, api, unwrap } from "@/lib/api/client";
 import { errorOutcome, errorSourceLabel } from "@/lib/errors";
 import { formatClock, formatMs } from "@/lib/format";
 import { CHAT_TOPIC } from "@/lib/protocol";
+import { useAsync } from "@/lib/use-async";
 
 import { useCall } from "./call-provider";
 import { buildConversation, type Pending, type Row, type Segment } from "./conversation";
@@ -53,8 +58,95 @@ function useLiveSegments(localIdentity: string): Segment[] {
   );
 }
 
+function AgentPicker({
+  agents,
+  selected,
+  draft,
+  onChoose,
+}: {
+  agents: AgentSummary[];
+  selected: AgentSummary | undefined;
+  draft: boolean;
+  onChoose: (target: ConsoleTarget) => void;
+}) {
+  const { canManage } = useAuth();
+  if (agents.length === 0) {
+    return (
+      <p className="text-sm text-ink-3">
+        This organization has no agents yet.{" "}
+        {canManage ? (
+          <Link href="/agents" className="font-medium text-accent hover:underline">
+            Create one
+          </Link>
+        ) : (
+          "Ask an owner or admin to create one."
+        )}
+      </p>
+    );
+  }
+  const unpublished = selected && selected.published_version_number === null && !draft;
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <label htmlFor="console-agent" className="text-ink-3">
+        Agent
+      </label>
+      <select
+        id="console-agent"
+        value={selected?.id ?? ""}
+        onChange={(e) => onChoose({ agentId: e.target.value, draft: false })}
+        className={`${inputClass} w-auto py-1.5`}
+      >
+        {agents.map((agent) => (
+          <option key={agent.id} value={agent.id}>
+            {agent.name}
+            {agent.published_version_number !== null ? ` · v${agent.published_version_number}` : " · not published"}
+          </option>
+        ))}
+      </select>
+      {canManage && selected?.has_draft && (
+        <label className="flex items-center gap-2 text-ink-2">
+          <input
+            type="checkbox"
+            checked={draft}
+            onChange={(e) => onChoose({ agentId: selected.id, draft: e.target.checked })}
+            className="size-4 accent-[var(--color-accent)]"
+          />
+          Test unpublished draft
+        </label>
+      )}
+      {unpublished && (
+        <span className="text-warn">
+          Not published yet{canManage ? ": test its draft, or publish it on the " : "."}
+          {canManage && (
+            <Link href={`/agents/${selected.id}`} className="font-medium text-accent hover:underline">
+              Agents page
+            </Link>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function Console() {
   const { phase, events, error, start, clearError } = useCall();
+  const { membership, canManage } = useAuth();
+  const organizationId = membership?.organization.id ?? "";
+  const agents = useAsync(async () => unwrap(await api.GET("/api/agents")), `agents:${organizationId}`);
+  const [target, setTarget] = useState<ConsoleTarget | null>(() => readConsoleTarget(organizationId));
+  const agentList = agents.data ?? [];
+  const selected =
+    agentList.find((a) => a.id === target?.agentId) ??
+    agentList.find((a) => a.published_version_number !== null) ??
+    agentList[0];
+  const testDraft = Boolean(canManage && target?.draft && selected?.has_draft && target.agentId === selected.id);
+  const callable = Boolean(selected && (testDraft || selected.published_version_number !== null));
+  const [calling, setCalling] = useState<{ name: string; draft: boolean }>();
+
+  function choose(next: ConsoleTarget) {
+    setTarget(next);
+    writeConsoleTarget(organizationId, next);
+  }
   const room = useRoomContext();
   const connection = useConnectionState();
   const { state: agentState } = useVoiceAssistant();
@@ -83,11 +175,17 @@ export function Console() {
   }
 
   async function startCall() {
+    if (!selected || !callable) return;
     setPending([]);
-    await start();
+    setCalling({ name: selected.name, draft: testDraft });
+    await start({ agent_id: selected.id, draft: testDraft });
   }
 
-  const title = phase === "live" ? "Live call" : phase === "ended" ? "Call ended" : "New call";
+  const status = phase === "live" ? "Live call" : phase === "ended" ? "Call ended" : "New call";
+  const title =
+    calling && (phase === "live" || phase === "ended")
+      ? `${status} · ${calling.name}${calling.draft ? " (draft)" : ""}`
+      : status;
 
   return (
     <div className="flex h-full flex-col gap-5 lg:flex-row">
@@ -105,6 +203,18 @@ export function Console() {
                   : "Standby"}
           </Badge>
         </div>
+
+        {phase !== "live" && phase !== "starting" && (
+          <div className="border-b border-line px-6 py-3">
+            {agents.error ? (
+              <ErrorNotice error={agents.error} onRetry={agents.reload} />
+            ) : agents.data ? (
+              <AgentPicker agents={agentList} selected={selected} draft={testDraft} onChoose={choose} />
+            ) : (
+              <Spinner label="Loading agents" />
+            )}
+          </div>
+        )}
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5" aria-live="polite">
           {error && (
@@ -209,7 +319,7 @@ export function Console() {
             <button
               type="button"
               onClick={() => void startCall()}
-              disabled={phase === "starting"}
+              disabled={phase === "starting" || !callable}
               className="flex h-12 items-center gap-2 rounded-full bg-ink px-5 text-sm font-medium text-white hover:bg-ink-2 disabled:bg-ink-4"
             >
               <Phone className="size-4" aria-hidden />

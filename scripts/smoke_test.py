@@ -1,6 +1,7 @@
 """End-to-end smoke test against a running stack (local or Docker).
 
-It acts like the web console: signs in, starts a call, joins the LiveKit room, sends text on
+It acts like the web console: signs in, starts a call to the first published agent of the
+active organization (or SMOKE_AGENT, by name), joins the LiveKit room, sends text on
 LiveKit's built-in `lk.chat` topic, reads the agent's `lk.transcription` stream, asks for the time
 (tool call), says goodbye (end_call), then checks the stored call, recording and analysis via the
 API. It uses your real STT/LLM/TTS providers, so it costs a few cents of provider usage.
@@ -90,7 +91,15 @@ async def main(api: str, origin: str) -> None:
         print("1. Sign in and start a call")
         res = await client.post("/api/auth/login", json={"email": email, "password": password})
         check(res.status_code == 200, f"login ({res.status_code})")
-        res = await client.post("/api/calls")
+        agents = (await client.get("/api/agents")).json()
+        wanted = os.environ.get("SMOKE_AGENT")
+        published = [
+            a
+            for a in agents
+            if a["published_version_number"] is not None and wanted in (None, a["name"])
+        ]
+        check(bool(published), "a published agent (create one with `make seed-agent`)")
+        res = await client.post("/api/calls", json={"agent_id": published[0]["id"]})
         check(res.status_code == 201, f"start call ({res.status_code})")
         call = res.json()
         call_id = call["call_id"]

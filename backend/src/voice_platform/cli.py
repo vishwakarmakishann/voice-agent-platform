@@ -175,6 +175,60 @@ def _cmd_create_org(args: argparse.Namespace) -> None:
     )
 
 
+def _cmd_create_agent(args: argparse.Namespace) -> None:
+    from sqlalchemy import select
+
+    from voice_platform.agent_definitions.definition import AgentDefinition
+    from voice_platform.agent_definitions.repository import AgentRepository, Conflict
+    from voice_platform.config import AgentSeedSettings, get_common_settings
+    from voice_platform.db.engine import Database
+    from voice_platform.db.models import Organization, OrganizationMember
+    from voice_platform.enums import MemberRole
+
+    definition = AgentDefinition.from_seed(AgentSeedSettings())
+
+    async def _create() -> None:
+        db = Database(get_common_settings())
+        try:
+            async with db.session() as session:
+                organization = await session.scalar(
+                    select(Organization).where(Organization.slug == args.org)
+                )
+                if organization is None:
+                    sys.exit(f"No organization with the short name {args.org!r}")
+                # Attributed to the organization's first owner, who will manage the agent.
+                owner = await session.scalar(
+                    select(OrganizationMember.user_id)
+                    .where(
+                        OrganizationMember.organization_id == organization.id,
+                        OrganizationMember.role == MemberRole.OWNER,
+                    )
+                    .order_by(OrganizationMember.created_at)
+                    .limit(1)
+                )
+                if owner is None:
+                    sys.exit(f"Organization {args.org!r} has no owner yet; add one first")
+                repo = AgentRepository(session, organization.id)
+                try:
+                    agent = await repo.create(args.name, definition, owner)
+                except Conflict as exc:
+                    sys.exit(str(exc))
+                draft = await repo.draft(agent)
+                if draft is None:
+                    raise RuntimeError("A new agent always has a draft")
+                await repo.publish(
+                    agent,
+                    expected_revision=draft.revision,
+                    notes="Created from the environment (create-agent)",
+                    user_id=owner,
+                )
+        finally:
+            await db.dispose()
+
+    asyncio.run(_create())
+    print(f"Created and published agent {args.name!r} in {args.org} from the environment")
+
+
 def _cmd_openapi(args: argparse.Namespace) -> None:
     from voice_platform.api.app import create_app
 
@@ -221,6 +275,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--slug", required=True, help="Short name: lowercase letters, digits, hyphens")
     p.add_argument("--owner", help="Email of an existing user to make the owner")
     p.set_defaults(func=_cmd_create_org)
+
+    p = sub.add_parser(
+        "create-agent",
+        help="Create and publish an organization's agent from the agent variables in .env",
+    )
+    p.add_argument("--org", required=True, help="Short name of the organization")
+    p.add_argument("--name", required=True, help="Agent name, e.g. 'Support agent'")
+    p.set_defaults(func=_cmd_create_agent)
 
     p = sub.add_parser("openapi", help="Print the OpenAPI schema (used to generate frontend types)")
     p.add_argument("--output", "-o")

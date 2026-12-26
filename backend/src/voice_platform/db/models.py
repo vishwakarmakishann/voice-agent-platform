@@ -26,6 +26,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from voice_platform.db.base import Base, TimestampMixin, str_enum, utcnow
 from voice_platform.enums import (
+    AgentVersionStatus,
     AnalysisStatus,
     CallChannel,
     CallStatus,
@@ -123,6 +124,95 @@ class UserSession(Base):
     user: Mapped[User] = relationship(lazy="joined")
 
 
+class Agent(TimestampMixin, Base):
+    """A voice agent of an organization. What it says and which models it uses live in its
+    versions: one editable draft, and immutable published versions."""
+
+    __tablename__ = "agents"
+    __table_args__ = (
+        # Names are unique among an organization's active agents (case-insensitive).
+        Index(
+            "uq_agents_organization_id_name",
+            "organization_id",
+            text("lower(name)"),
+            unique=True,
+            postgresql_where=text("archived_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    # What calls use. None until the first version is published.
+    published_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        # use_alter: agents and agent_versions reference each other.
+        ForeignKey("agent_versions.id", ondelete="RESTRICT", use_alter=True),
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # Archived agents keep their history but cannot take calls.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentVersion(Base):
+    __tablename__ = "agent_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "agent_id", "version_number", name="uq_agent_versions_agent_id_version_number"
+        ),
+        # At most one draft per agent.
+        Index(
+            "uq_agent_versions_one_draft",
+            "agent_id",
+            unique=True,
+            postgresql_where=text("status = 'draft'"),
+        ),
+        # A version has a number and a publication time exactly when it is published.
+        CheckConstraint(
+            "(status = 'published') = (version_number IS NOT NULL AND published_at IS NOT NULL)",
+            name="published_fields",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    agent_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[AgentVersionStatus] = mapped_column(
+        str_enum(AgentVersionStatus, "agent_version_status"), nullable=False
+    )
+    version_number: Mapped[int | None] = mapped_column(Integer)
+    # An AgentDefinition (agent_definitions/definition.py), validated before it is stored.
+    definition: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # Incremented on every draft save; a stale save (someone else saved first) is refused.
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        server_default=func.now(),
+        onupdate=utcnow,
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+
 class CallConfigSnapshot(Base):
     """One distinct agent configuration (see calls/config_snapshot.py), stored once per
     organization and shared by every call that ran with it."""
@@ -172,6 +262,16 @@ class Call(TimestampMixin, Base):
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+    # The agent and version that took the call; None for calls made before agents existed.
+    # A discarded draft leaves agent_version_id empty; the config snapshot still has its content.
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="RESTRICT"), index=True
+    )
+    agent_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agent_versions.id", ondelete="SET NULL"), index=True
+    )
+    agent: Mapped[Agent | None] = relationship(lazy="raise")
+    agent_version: Mapped[AgentVersion | None] = relationship(lazy="raise")
     # The configuration the agent ran with; None for calls recorded before snapshots existed.
     config_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

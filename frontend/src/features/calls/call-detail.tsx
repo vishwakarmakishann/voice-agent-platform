@@ -34,6 +34,13 @@ export function CallDetailView({ callId }: { callId: string }) {
   );
 }
 
+/** Which version of its agent the call used. */
+function agentVersionLabel(call: CallDetail): string {
+  if (call.agent_version_status === "published") return `version ${call.agent_version_number}`;
+  if (call.agent_version_status === "draft") return "draft test";
+  return "discarded draft";
+}
+
 function CopyId({ id }: { id: string }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -92,6 +99,15 @@ function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }
               {call.deleted_at && <Badge tone="bad">Deleted</Badge>}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-ink-3">
+              {call.agent_id && call.agent_name && (
+                <>
+                  <Link href={`/agents/${call.agent_id}`} className="font-medium text-ink-2 hover:text-accent">
+                    {call.agent_name}
+                  </Link>
+                  <span>{agentVersionLabel(call)}</span>
+                  <span aria-hidden>·</span>
+                </>
+              )}
               {call.end_reason && <span>{humanize(call.end_reason)}</span>}
               {call.end_reason && <span aria-hidden>·</span>}
               <CopyId id={call.id} />
@@ -454,6 +470,7 @@ function Configuration({ call }: { call: CallDetail }) {
     ["Speech-to-text used", joined(call.stt_provider, call.stt_model)],
     ["Language model that answered", joined(call.llm_provider, call.llm_model)],
     ["Text-to-speech used", joined(call.tts_provider, call.tts_model)],
+    ["Agent", call.agent_name ? `${call.agent_name} · ${agentVersionLabel(call)}` : "—"],
     ["Channel", humanize(call.channel)],
     ["Participant", call.participant_identity ?? "—"],
     ["Room", call.room_name],

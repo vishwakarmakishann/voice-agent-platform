@@ -11,6 +11,7 @@ from typing import Any, Literal
 from sqlalchemy import ColumnElement, Text, Update, and_, cast, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from voice_platform.calls.config_snapshot import CallConfig
 from voice_platform.db.base import utcnow
@@ -75,6 +76,7 @@ class CallFilters:
     created_to: datetime | None = None
     has_errors: bool = False
     deleted: DeletedFilter = "exclude"
+    agent_id: uuid.UUID | None = None
 
 
 @dataclass
@@ -120,6 +122,8 @@ class CallRepository:
         room_name: str,
         channel: CallChannel,
         organization_id: uuid.UUID,
+        agent_id: uuid.UUID | None,
+        agent_version_id: uuid.UUID,
         participant_identity: str | None,
         models: dict[str, str],
         config: CallConfig,
@@ -141,6 +145,8 @@ class CallRepository:
         call.status = CallStatus.IN_PROGRESS
         call.started_at = utcnow()
         call.participant_identity = participant_identity
+        call.agent_id = agent_id
+        call.agent_version_id = agent_version_id
         for field, value in models.items():
             setattr(call, field, value)
         call.config_snapshot_id = await self._snapshot_id(organization_id, config)
@@ -353,9 +359,18 @@ class OrgCallRepository:
     def _in_org(self) -> ColumnElement[bool]:
         return Call.organization_id == self.organization_id
 
-    async def create_web_call(self, room_name: str, created_by_user_id: uuid.UUID | None) -> Call:
+    async def create_web_call(
+        self,
+        room_name: str,
+        created_by_user_id: uuid.UUID | None,
+        *,
+        agent_id: uuid.UUID,
+        agent_version_id: uuid.UUID,
+    ) -> Call:
         call = Call(
             organization_id=self.organization_id,
+            agent_id=agent_id,
+            agent_version_id=agent_version_id,
             room_name=room_name,
             channel=CallChannel.WEB,
             created_by_user_id=created_by_user_id,
@@ -370,13 +385,19 @@ class OrgCallRepository:
         return await self.db.scalar(select(Call).where(Call.id == call_id, self._in_org))
 
     async def get_detail(self, call_id: uuid.UUID) -> CallRecord | None:
-        call = await self.get(call_id)
+        call = await self.db.scalar(
+            select(Call)
+            .where(Call.id == call_id, self._in_org)
+            .options(selectinload(Call.agent), selectinload(Call.agent_version))
+        )
         return await _with_children(self.db, call) if call is not None else None
 
     async def list_calls(
         self, filters: CallFilters, *, limit: int, cursor: str | None
     ) -> tuple[list[Call], str | None]:
-        stmt = select(Call).where(self._in_org)
+        stmt = select(Call).where(self._in_org).options(selectinload(Call.agent))
+        if filters.agent_id:
+            stmt = stmt.where(Call.agent_id == filters.agent_id)
         if filters.deleted == "exclude":
             stmt = stmt.where(Call.deleted_at.is_(None))
         elif filters.deleted == "only":

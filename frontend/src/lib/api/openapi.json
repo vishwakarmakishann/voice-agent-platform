@@ -15,6 +15,421 @@
         "title": "ActiveOrganizationRequest",
         "type": "object"
       },
+      "AgentCreate": {
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/AgentDefinition"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "definition"
+        ],
+        "title": "AgentCreate",
+        "type": "object"
+      },
+      "AgentDefinition": {
+        "additionalProperties": false,
+        "properties": {
+          "greeting": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Greeting"
+          },
+          "llm": {
+            "items": {
+              "$ref": "#/components/schemas/LlmSpec"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Llm",
+            "type": "array"
+          },
+          "llm_attempt_timeout_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 60.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Attempt Timeout Seconds"
+          },
+          "prompt": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "recording_enabled": {
+            "default": true,
+            "title": "Recording Enabled",
+            "type": "boolean"
+          },
+          "stt": {
+            "$ref": "#/components/schemas/SpeechToText"
+          },
+          "stt_failure_message": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Failure Message"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "tools": {
+            "items": {
+              "enum": [
+                "end_call",
+                "current_time"
+              ],
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "tts": {
+            "$ref": "#/components/schemas/TextToSpeech"
+          },
+          "turn_handling": {
+            "$ref": "#/components/schemas/TurnHandling",
+            "default": {}
+          }
+        },
+        "required": [
+          "prompt",
+          "stt",
+          "llm",
+          "tts"
+        ],
+        "title": "AgentDefinition",
+        "type": "object"
+      },
+      "AgentDetail": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentDraftOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_draft": {
+            "title": "Has Draft",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentVersionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version Number"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "archived",
+          "published_version_number",
+          "published_at",
+          "has_draft",
+          "updated_at",
+          "draft",
+          "published"
+        ],
+        "title": "AgentDetail",
+        "type": "object"
+      },
+      "AgentDraftOut": {
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/AgentDefinition"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "definition",
+          "updated_at"
+        ],
+        "title": "AgentDraftOut",
+        "type": "object"
+      },
+      "AgentSummary": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "has_draft": {
+            "title": "Has Draft",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version Number"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "archived",
+          "published_version_number",
+          "published_at",
+          "has_draft",
+          "updated_at"
+        ],
+        "title": "AgentSummary",
+        "type": "object"
+      },
+      "AgentUpdate": {
+        "properties": {
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "AgentUpdate",
+        "type": "object"
+      },
+      "AgentVersionOut": {
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/AgentDefinition"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version_number",
+          "notes",
+          "published_at",
+          "published_by",
+          "definition"
+        ],
+        "title": "AgentVersionOut",
+        "type": "object"
+      },
+      "AgentVersionStatus": {
+        "enum": [
+          "draft",
+          "published"
+        ],
+        "title": "AgentVersionStatus",
+        "type": "string"
+      },
+      "AgentVersionSummary": {
+        "properties": {
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version_number",
+          "notes",
+          "published_at",
+          "published_by"
+        ],
+        "title": "AgentVersionSummary",
+        "type": "object"
+      },
       "AnalysisStatus": {
         "enum": [
           "not_requested",
@@ -122,7 +537,7 @@
             "$ref": "#/components/schemas/TtsConfig"
           },
           "turn_handling": {
-            "$ref": "#/components/schemas/TurnHandlingConfig"
+            "$ref": "#/components/schemas/TurnHandling"
           }
         },
         "required": [
@@ -144,6 +559,50 @@
       },
       "CallDetail": {
         "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Version Number"
+          },
+          "agent_version_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentVersionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "analysis_attempts": {
             "title": "Analysis Attempts",
             "type": "integer"
@@ -481,6 +940,8 @@
         },
         "required": [
           "id",
+          "agent_id",
+          "agent_name",
           "channel",
           "status",
           "end_reason",
@@ -517,6 +978,8 @@
           "turns",
           "tool_calls",
           "errors",
+          "agent_version_number",
+          "agent_version_status",
           "config"
         ],
         "title": "CallDetail",
@@ -597,6 +1060,29 @@
       },
       "CallSummary": {
         "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
           "analysis_status": {
             "$ref": "#/components/schemas/AnalysisStatus"
           },
@@ -817,6 +1303,8 @@
         },
         "required": [
           "id",
+          "agent_id",
+          "agent_name",
           "channel",
           "status",
           "end_reason",
@@ -862,6 +1350,30 @@
           "count"
         ],
         "title": "DayCount",
+        "type": "object"
+      },
+      "DraftSave": {
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/AgentDefinition"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "definition",
+          "revision"
+        ],
+        "title": "DraftSave",
         "type": "object"
       },
       "EndReason": {
@@ -1384,6 +1896,70 @@
         "title": "PasswordChange",
         "type": "object"
       },
+      "ProvidersOut": {
+        "description": "Providers an agent may use: supported and with an API key configured.",
+        "properties": {
+          "llm": {
+            "items": {
+              "enum": [
+                "groq",
+                "google"
+              ],
+              "type": "string"
+            },
+            "title": "Llm",
+            "type": "array"
+          },
+          "stt": {
+            "items": {
+              "const": "deepgram",
+              "type": "string"
+            },
+            "title": "Stt",
+            "type": "array"
+          },
+          "tts": {
+            "items": {
+              "const": "deepgram",
+              "type": "string"
+            },
+            "title": "Tts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "stt",
+          "llm",
+          "tts"
+        ],
+        "title": "ProvidersOut",
+        "type": "object"
+      },
+      "PublishRequest": {
+        "properties": {
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "PublishRequest",
+        "type": "object"
+      },
       "Resolution": {
         "enum": [
           "resolved",
@@ -1392,6 +1968,27 @@
         ],
         "title": "Resolution",
         "type": "string"
+      },
+      "RestoreRequest": {
+        "description": "Make a published version the draft. `revision`: the current draft's, if there is one.",
+        "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "RestoreRequest",
+        "type": "object"
       },
       "Satisfaction": {
         "enum": [
@@ -1410,6 +2007,54 @@
         ],
         "title": "Sentiment",
         "type": "string"
+      },
+      "SpeechToText": {
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Language",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "const": "deepgram",
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "language"
+        ],
+        "title": "SpeechToText",
+        "type": "object"
+      },
+      "StartCallRequest": {
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "draft": {
+            "default": false,
+            "title": "Draft",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "title": "StartCallRequest",
+        "type": "object"
       },
       "StartCallResponse": {
         "properties": {
@@ -1569,6 +2214,28 @@
         "title": "SttConfig",
         "type": "object"
       },
+      "TextToSpeech": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "const": "deepgram",
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "TextToSpeech",
+        "type": "object"
+      },
       "ToolCallOut": {
         "properties": {
           "after_position": {
@@ -1639,13 +2306,15 @@
         "title": "TtsConfig",
         "type": "object"
       },
-      "TurnHandlingConfig": {
+      "TurnHandling": {
         "additionalProperties": false,
-        "description": "Unset values mean the LiveKit Agents defaults of the agent's pinned SDK version.",
+        "description": "Unset values mean the defaults of the agent worker's pinned LiveKit Agents version.",
         "properties": {
           "endpointing_max_delay": {
             "anyOf": [
               {
+                "maximum": 30.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -1657,6 +2326,8 @@
           "endpointing_min_delay": {
             "anyOf": [
               {
+                "maximum": 10.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -1668,6 +2339,8 @@
           "interruption_min_duration": {
             "anyOf": [
               {
+                "maximum": 10.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -1718,15 +2391,7 @@
             "title": "Turn Detection"
           }
         },
-        "required": [
-          "turn_detection",
-          "endpointing_min_delay",
-          "endpointing_max_delay",
-          "interruption_mode",
-          "interruption_min_duration",
-          "preemptive_generation"
-        ],
-        "title": "TurnHandlingConfig",
+        "title": "TurnHandling",
         "type": "object"
       },
       "TurnOut": {
@@ -1998,6 +2663,502 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/agents": {
+      "get": {
+        "operationId": "list_agents_api_agents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSummary"
+                  },
+                  "title": "Response List Agents Api Agents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agents",
+        "tags": [
+          "agents"
+        ]
+      },
+      "post": {
+        "description": "Create an agent with `definition` as its draft; publish it to take calls.",
+        "operationId": "create_agent_api_agents_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agent",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/agents/{agent_id}": {
+      "get": {
+        "operationId": "get_agent_api_agents__agent_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent",
+        "tags": [
+          "agents"
+        ]
+      },
+      "patch": {
+        "description": "Rename, archive (hide it and stop it taking calls) or unarchive an agent.",
+        "operationId": "update_agent_api_agents__agent_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Agent",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/agents/{agent_id}/draft": {
+      "delete": {
+        "operationId": "discard_draft_api_agents__agent_id__draft_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The revision of the draft being discarded",
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "description": "The revision of the draft being discarded",
+              "title": "Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Draft",
+        "tags": [
+          "agents"
+        ]
+      },
+      "put": {
+        "operationId": "save_draft_api_agents__agent_id__draft_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Draft",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/agents/{agent_id}/publish": {
+      "post": {
+        "description": "Freeze the draft as the next version; new calls use it from now on.",
+        "operationId": "publish_draft_api_agents__agent_id__publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Draft",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/agents/{agent_id}/versions": {
+      "get": {
+        "operationId": "list_versions_api_agents__agent_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentVersionSummary"
+                  },
+                  "title": "Response List Versions Api Agents  Agent Id  Versions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Versions",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/agents/{agent_id}/versions/{number}": {
+      "get": {
+        "operationId": "get_version_api_agents__agent_id__versions__number__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentVersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Version",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/agents/{agent_id}/versions/{number}/restore": {
+      "post": {
+        "description": "Make a published version's definition the draft (publish it to use it again).",
+        "operationId": "restore_version_api_agents__agent_id__versions__number__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Version",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/auth/active-organization": {
       "post": {
         "description": "Switch the organization this session works in; the next login opens in it too.",
@@ -2250,6 +3411,23 @@
           },
           {
             "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
             "name": "deleted",
             "required": false,
             "schema": {
@@ -2320,8 +3498,18 @@
         ]
       },
       "post": {
-        "description": "Create a call and a LiveKit token for a new, private room with the agent dispatched to it.",
+        "description": "Create a call and a LiveKit token for a new, private room with the agent dispatched to it.\n\nCalls use the agent's published version; owners and admins can test its draft instead.",
         "operationId": "start_call_api_calls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "content": {
@@ -2332,6 +3520,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Start Call",
@@ -2893,6 +4091,27 @@
         "summary": "Change Member Role",
         "tags": [
           "organizations"
+        ]
+      }
+    },
+    "/api/providers": {
+      "get": {
+        "operationId": "list_providers_api_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Providers",
+        "tags": [
+          "agents"
         ]
       }
     },

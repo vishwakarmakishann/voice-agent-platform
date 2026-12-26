@@ -67,6 +67,8 @@ Production checklist:
 | Create a platform admin | `make user EMAIL=…` | `make docker-user EMAIL=…` |
 | Create an organization | `make org NAME="Acme" SLUG=acme OWNER=…` (or the dashboard, as platform admin) | `make docker-org NAME=… SLUG=… OWNER=…` |
 | Add someone to an organization | Members page (owner or admin of that organization) | same |
+| Create an organization's first agent from `.env` | `make seed-agent ORG=acme NAME="Support agent"` | `make docker-seed-agent ORG=… NAME=…` |
+| Change an agent | Agents page: edit the draft, test it from the console, then publish | same |
 | Apply migrations | `make migrate` | runs automatically on `up` |
 | Re-run analysis for a call | Call detail page, "Re-run analysis" (organization admin) | same |
 | Change your password | Account page (signs out your other sessions) | same |

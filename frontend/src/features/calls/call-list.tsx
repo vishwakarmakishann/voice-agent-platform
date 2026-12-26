@@ -13,7 +13,7 @@ import { formatDateTime, formatDuration, formatMs, humanize } from "@/lib/format
 import { useAsync } from "@/lib/use-async";
 
 type Query = NonNullable<paths["/api/calls"]["get"]["parameters"]["query"]>;
-type Filters = Pick<Query, "status" | "q" | "deleted" | "has_errors"> & { from?: string; to?: string };
+type Filters = Pick<Query, "status" | "q" | "deleted" | "has_errors" | "agent_id"> & { from?: string; to?: string };
 
 const STATUSES = ["pending", "in_progress", "completed", "failed", "abandoned"] as const;
 const PAGE_SIZE = 25;
@@ -55,6 +55,10 @@ export function CallList() {
   const router = useRouter();
   const { canManage } = useAuth();
   const [filters, setFilters] = useState<Filters>({ deleted: "exclude" });
+  const agents = useAsync(
+    async () => unwrap(await api.GET("/api/agents", { params: { query: { include_archived: true } } })),
+    "call-filter-agents",
+  );
   const [search, setSearch] = useState("");
   const [more, setMore] = useState<{ items: CallSummary[]; cursor: string | null }>({ items: [], cursor: null });
   const [loadingMore, setLoadingMore] = useState(false);
@@ -98,7 +102,7 @@ export function CallList() {
 
   const calls = [...(first.data ?? []), ...more.items];
   const filtered =
-    Boolean(filters.status || filters.q || filters.has_errors || filters.from || filters.to) ||
+    Boolean(filters.status || filters.q || filters.has_errors || filters.agent_id || filters.from || filters.to) ||
     filters.deleted === "only";
 
   return (
@@ -147,6 +151,22 @@ export function CallList() {
             ))}
           </select>
           </div>
+          {agents.data && agents.data.length > 1 && (
+            <div className="w-44">
+              <label htmlFor="call-agent" className="sr-only">Agent</label>
+              <select
+                id="call-agent"
+                value={filters.agent_id ?? ""}
+                onChange={(e) => setFilters((f) => ({ ...f, agent_id: e.target.value || undefined }))}
+                className={inputClass}
+              >
+                <option value="">All agents</option>
+                {agents.data.map((agent) => (
+                  <option key={agent.id} value={agent.id}>{agent.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <label className="flex items-center gap-2 rounded-control border border-line-strong px-3 py-2 text-sm text-ink-2">
             <input
               type="checkbox"
@@ -244,6 +264,7 @@ export function CallList() {
                       >
                         {call.id.slice(0, 8)}
                       </Link>
+                      {call.agent_name && <span className="ml-2 text-xs text-ink-3">{call.agent_name}</span>}
                       <p className="mt-0.5 truncate text-ink-3" title={call.summary ?? undefined}>
                         {call.summary ?? (call.analysis_status === "completed" ? "—" : `Analysis ${humanize(call.analysis_status).toLowerCase()}`)}
                       </p>
