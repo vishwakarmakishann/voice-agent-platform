@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { Button, Card, cx, ErrorNotice, PageHeader } from "@/components/ui";
+import { Button, Card, cx, ErrorNotice, MobileSaveBar, PageHeader } from "@/components/ui";
 import { api, unwrap } from "@/lib/api/client";
 
 import { blankSpec, secretToSend, type ToolDraft, type ToolKind } from "./tool-draft";
@@ -94,6 +94,11 @@ export function NewTool() {
       <Card>
         <ToolForm value={draft} readOnly={false} hasStoredSecret={false} onChange={setDraft} />
       </Card>
+      <MobileSaveBar>
+        <Button type="submit" disabled={saving} className="flex-1">
+          {saving ? "Creating…" : "Create tool"}
+        </Button>
+      </MobileSaveBar>
     </form>
   );
 }

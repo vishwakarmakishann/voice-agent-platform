@@ -141,15 +141,23 @@ export function PageHeader({
   title,
   description,
   actions,
+  actionsBelow = false,
 }: {
   eyebrow?: string;
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  /** Phones: put the actions on their own row under the description (for wide controls). */
+  actionsBelow?: boolean;
 }) {
   // Phones show the page title in the top bar: the heading stays for screen readers only.
   return (
-    <header className="mb-4 flex items-start justify-between gap-3 lg:mb-6 lg:flex-wrap lg:items-end lg:gap-4">
+    <header
+      className={cx(
+        "mb-4 flex items-start justify-between gap-3 lg:mb-6 lg:flex-row lg:flex-wrap lg:items-end lg:gap-4",
+        actionsBelow && "flex-col items-stretch",
+      )}
+    >
       <div className="min-w-0">
         {eyebrow && (
           <p className="mb-1 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase max-lg:hidden">
@@ -175,6 +183,20 @@ export function EmptyState({ icon, title, children }: { icon?: ReactNode; title:
       {icon && <div className="text-ink-4">{icon}</div>}
       <p className="text-[15px] font-medium text-ink">{title}</p>
       {children && <div className="max-w-md text-sm text-ink-3">{children}</div>}
+    </div>
+  );
+}
+
+/**
+ * Phones: keeps a form's save action in reach while scrolling a long form, above the tab bar.
+ * Wide screens use the form's own buttons.
+ */
+export function MobileSaveBar({ message, children }: { message?: ReactNode; children: ReactNode }) {
+  return (
+    // The page's bottom padding already clears the tab bar, and sticky offsets count from it.
+    <div className="sticky bottom-0 z-20 mt-4 flex items-center gap-3 rounded-card border border-line bg-surface/95 p-3 shadow-lg backdrop-blur lg:hidden">
+      {message && <p className="min-w-0 flex-1 text-sm text-ink-2">{message}</p>}
+      <div className={cx("flex shrink-0 gap-2", !message && "flex-1")}>{children}</div>
     </div>
   );
 }

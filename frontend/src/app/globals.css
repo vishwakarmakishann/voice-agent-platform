@@ -70,9 +70,10 @@ body {
   opacity: 1;
 }
 
-/* Tables marked .data-table become stacked rows on phones: one block per row, each value cell
-   labelled with its column (data-label), the header kept for screen readers only. Unlayered on
-   purpose, so it overrides the cells' table padding and alignment utilities below lg. */
+/* Tables marked .data-table become stacked rows on phones: one block per row, labelled values
+   (data-label) two per line, cells without a label (names, actions) across the full width, the
+   header kept for screen readers only. Unlayered on purpose, so it overrides the cells' table
+   padding and alignment utilities below lg. */
 @media (width < 64rem) {
   .data-table,
   .data-table tbody,
@@ -90,11 +91,19 @@ body {
     white-space: nowrap;
   }
   .data-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1rem;
     padding: 0.875rem 1rem;
   }
   .data-table td {
     padding: 0.25rem 0;
     text-align: left;
+    max-width: none;
+    white-space: normal;
+  }
+  .data-table td:not([data-label]) {
+    grid-column: 1 / -1;
   }
   .data-table td[data-label]::before {
     content: attr(data-label);

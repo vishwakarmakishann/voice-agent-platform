@@ -48,9 +48,10 @@ export function Analytics() {
       <PageHeader
         eyebrow="Monitor"
         title="Analytics"
+        actionsBelow
         description="Volume, outcomes and latency for calls started in the selected period."
         actions={
-          <div role="group" aria-label="Time range" className="inline-flex rounded-md border border-line-strong">
+          <div role="group" aria-label="Time range" className="flex w-full rounded-md border border-line-strong lg:inline-flex lg:w-auto">
             {RANGES.map((value) => (
               <button
                 key={value}
@@ -58,7 +59,7 @@ export function Analytics() {
                 aria-pressed={days === value}
                 onClick={() => setDays(value)}
                 className={cx(
-                  "px-3 py-1.5 text-sm font-medium first:rounded-l-md last:rounded-r-md",
+                  "flex-1 px-3 py-2 text-sm font-medium first:rounded-l-md last:rounded-r-md lg:flex-none lg:py-1.5",
                   days === value ? "bg-ink text-white" : "bg-white text-ink-2 hover:bg-hover",
                 )}
               >
@@ -87,7 +88,7 @@ function Dashboard({ stats, from, to }: { stats: Stats; from: Date; to: Date }) 
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         <StatTile label="Calls" value={formatNumber(total)} />
         <StatTile label="Completed" value={formatNumber(byStatus.completed ?? 0)} />
         <StatTile
@@ -114,8 +115,8 @@ function Dashboard({ stats, from, to }: { stats: Stats; from: Date; to: Date }) 
                 <th className="px-5 py-2 text-left font-medium">Stage</th>
                 <th className="px-5 py-2 text-right font-medium">Median (p50)</th>
                 <th className="px-5 py-2 text-right font-medium">p95</th>
-                <th className="px-5 py-2 text-right font-medium">Average</th>
-                <th className="px-5 py-2 text-right font-medium">Samples</th>
+                <th className="px-5 py-2 text-right font-medium max-lg:hidden">Average</th>
+                <th className="px-5 py-2 text-right font-medium max-lg:hidden">Samples</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line tabular-nums">
@@ -126,8 +127,9 @@ function Dashboard({ stats, from, to }: { stats: Stats; from: Date; to: Date }) 
                     <td className="px-5 py-2.5 text-ink-2">{label}</td>
                     <td className="px-5 py-2.5 text-right font-medium text-ink">{formatMs(stat?.p50)}</td>
                     <td className="px-5 py-2.5 text-right text-ink-2">{formatMs(stat?.p95)}</td>
-                    <td className="px-5 py-2.5 text-right text-ink-2">{formatMs(stat?.avg)}</td>
-                    <td className="px-5 py-2.5 text-right text-ink-3">{formatNumber(stat?.samples)}</td>
+                    {/* Phones: median and p95 only. */}
+                    <td className="px-5 py-2.5 text-right text-ink-2 max-lg:hidden">{formatMs(stat?.avg)}</td>
+                    <td className="px-5 py-2.5 text-right text-ink-3 max-lg:hidden">{formatNumber(stat?.samples)}</td>
                   </tr>
                 );
               })}
@@ -147,15 +149,15 @@ function Dashboard({ stats, from, to }: { stats: Stats; from: Date; to: Date }) 
 
 function StatTile({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
-    <Card className="px-5 py-4">
+    <Card className="px-4 py-3 lg:px-5 lg:py-4">
       <p className="text-sm text-ink-3">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-ink tabular-nums">{value}</p>
+      <p className="mt-1 text-xl font-semibold text-ink tabular-nums lg:text-2xl">{value}</p>
       {note && <p className="mt-0.5 text-xs text-ink-3">{note}</p>}
     </Card>
   );
 }
 
-/** Single-series column chart: one hue, ≤24px columns, 4px rounded tops, hover/focus readout. */
+/** Single-series column chart: one hue, ≤24px columns, 4px rounded tops, hover/focus/tap readout. */
 function DailyColumns({ data }: { data: DayCount[] }) {
   const [active, setActive] = useState<number | null>(null);
   const max = Math.max(1, ...data.map((d) => d.count));
@@ -172,7 +174,7 @@ function DailyColumns({ data }: { data: DayCount[] }) {
             <strong className="text-ink">{formatNumber(focused.count)}</strong> calls on {label(focused)}
           </>
         ) : (
-          <span className="text-ink-4">Hover or focus a column for its value</span>
+          <span className="text-ink-4">Tap or point at a column for its value</span>
         )}
       </p>
       <div className="flex h-40 items-end gap-0.5 border-b" style={{ borderColor: BASELINE }}>
@@ -184,6 +186,8 @@ function DailyColumns({ data }: { data: DayCount[] }) {
             onMouseEnter={() => setActive(i)}
             onMouseLeave={() => setActive(null)}
             onFocus={() => setActive(i)}
+            // Safari does not focus buttons on tap: a tap selects the column itself.
+            onClick={() => setActive(i)}
             onBlur={() => setActive(null)}
             className="flex h-full flex-1 items-end justify-center focus-visible:outline-2 focus-visible:outline-accent"
           >
