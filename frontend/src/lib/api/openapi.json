@@ -1748,7 +1748,8 @@
           "agent_hangup",
           "error",
           "system_shutdown",
-          "abandoned"
+          "abandoned",
+          "no_agent"
         ],
         "title": "EndReason",
         "type": "string"

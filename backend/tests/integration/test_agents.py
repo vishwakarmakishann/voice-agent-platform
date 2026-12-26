@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 import httpx
+import pytest
 from fastapi import FastAPI
 
 from tests.conftest import ADMIN_PASSWORD, OTHER_PASSWORD, VIEWER_PASSWORD, AgentRef, login
@@ -34,6 +35,7 @@ async def _create(client: httpx.AsyncClient, name: str = "Sales", **overrides: A
     return res.json()
 
 
+@pytest.mark.usefixtures("agent_online")
 async def test_an_agent_takes_calls_only_once_published(
     app_client: httpx.AsyncClient, users: dict[str, User]
 ) -> None:
@@ -106,6 +108,7 @@ async def test_versions_are_immutable_and_can_be_restored(
     assert detail["published"]["definition"]["greeting"] == "Two"
 
 
+@pytest.mark.usefixtures("agent_online")
 async def test_viewers_read_agents_but_cannot_change_or_test_them(
     app_client: httpx.AsyncClient, users: dict[str, User], agents: dict[str, AgentRef]
 ) -> None:
@@ -125,6 +128,7 @@ async def test_viewers_read_agents_but_cannot_change_or_test_them(
     assert (await app_client.post("/api/calls", json={"agent_id": str(acme)})).status_code == 201
 
 
+@pytest.mark.usefixtures("agent_online")
 async def test_agents_of_another_organization_do_not_exist(
     app_client: httpx.AsyncClient, users: dict[str, User], agents: dict[str, AgentRef]
 ) -> None:
@@ -138,6 +142,7 @@ async def test_agents_of_another_organization_do_not_exist(
     assert (await app_client.post("/api/calls", json={"agent_id": str(acme)})).status_code == 404
 
 
+@pytest.mark.usefixtures("agent_online")
 async def test_names_are_unique_and_archived_agents_take_no_calls(
     app_client: httpx.AsyncClient, users: dict[str, User], agents: dict[str, AgentRef]
 ) -> None:

@@ -24,12 +24,13 @@ const AGENT_STATE_LABELS: Record<string, string> = {
   speaking: "Speaking",
 };
 
-const END_REASONS: Record<string, string> = {
+const END_REASONS: Record<NonNullable<CallDetail["end_reason"]>, string> = {
   caller_hangup: "You hung up",
   agent_hangup: "The agent ended the call",
   error: "Ended by an error",
   system_shutdown: "Interrupted by a server restart",
   abandoned: "The call was never finalized",
+  no_agent: "No voice agent joined the call",
 };
 
 const POLL_MS = 2000;
@@ -181,7 +182,7 @@ function CallSummary({ callId, onNewCall }: { callId: string; onNewCall: () => v
           {formatDuration(data?.duration_ms ?? localDuration)}
         </p>
         <p className="mt-2 text-sm text-ink-2">
-          {saving ? "Saving the call…" : (END_REASONS[data.end_reason ?? ""] ?? humanize(data.end_reason))}
+          {saving ? "Saving the call…" : data.end_reason ? END_REASONS[data.end_reason] : humanize(data.end_reason)}
         </p>
         {data && !saving && (
           <dl className="mt-4 grid grid-cols-2 gap-3">
