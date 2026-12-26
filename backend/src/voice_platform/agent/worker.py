@@ -17,6 +17,7 @@ from voice_platform.agent.call import CallController, parse_job_metadata
 from voice_platform.config import get_agent_settings
 from voice_platform.logging_setup import install_call_id_filter
 from voice_platform.providers import plugin_modules
+from voice_platform.providers.warmup import warm_providers
 from voice_platform.storage import build_storage
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,8 @@ def prewarm(proc: JobProcess) -> None:
     # anyio (used by the providers' HTTP clients) loads its asyncio backend on first use. Using
     # it once here moves that import out of the call, where it would block the event loop.
     anyio.run(anyio.sleep, 0)
+    # Same for the provider SDKs' first-use costs (client setup, request types).
+    warm_providers(get_agent_settings().configured_providers)
 
 
 async def entrypoint(ctx: JobContext) -> None:
