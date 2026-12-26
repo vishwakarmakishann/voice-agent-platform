@@ -100,7 +100,7 @@ possible, which adds some delay.
 | Create an organization's first agent from `.env` | `make seed-agent ORG=acme NAME="Support agent"` | `make docker-seed-agent ORG=… NAME=…` |
 | Change an agent | Agents page: edit the draft, test it from the console, then publish | same |
 | Add a tool, or adjust a built-in tool | Tools page (owner or admin); then tick it on an agent and publish | same |
-| Try the demo store and inventory agent | `make demo-inventory ORG=acme` rebuilds a separate `demo_inventory` database (random stock and past orders, rules as database functions, a login limited to them), six tools and an "Inventory agent" with models copied from the newest published agent (`MODELS_FROM="Name"` to choose). Needs `TOOLS_ALLOW_PRIVATE_NETWORKS=true`, since the database is local | `docker compose exec api voice-platform demo-inventory --org acme` |
+| Try the demo store and inventory agent | `make demo-inventory ORG=acme` rebuilds a separate `demo_inventory` database (random stock and past orders; rules as database functions: 10-digit Indian mobile numbers, orders and cancellations quoted first and confirmed a few seconds later; a login limited to those functions), eight tools, and an "Inventory agent". A new agent copies its models from the newest published agent (`MODELS_FROM="Name"` to choose); rerunning resets its prompt and tools and keeps its models. Needs `TOOLS_ALLOW_PRIVATE_NETWORKS=true`, since the database is local | `docker compose exec api voice-platform demo-inventory --org acme` |
 | Apply migrations | `make migrate` | runs automatically on `up` |
 | Re-run analysis for a call | Call detail page, "Re-run analysis" (organization admin) | same |
 | Change your password | Account page (signs out your other sessions) | same |
