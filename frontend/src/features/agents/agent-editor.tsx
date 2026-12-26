@@ -12,6 +12,7 @@ import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
 import { writeConsoleTarget } from "./console-target";
+import { missingChoices } from "./definition-checks";
 import { DefinitionForm } from "./definition-form";
 
 type Tab = "settings" | "history";
@@ -47,6 +48,7 @@ function Editor({ agent, providers, onChange }: { agent: AgentDetail; providers:
   const changed = JSON.stringify(working) !== JSON.stringify(stored);
   // Editing a published version: saving creates the draft, even before anything changed.
   const dirty = editing && (changed || !agent.draft);
+  const missing = editing && working ? missingChoices(working) : [];
 
   useEffect(() => {
     if (!dirty) return;
@@ -146,6 +148,7 @@ function Editor({ agent, providers, onChange }: { agent: AgentDetail; providers:
                   ? `Version ${agent.published.version_number} (published)`
                   : "No settings yet"}
               {dirty && <span className="ml-2 text-warn">· unsaved changes</span>}
+              {missing.length > 0 && <span className="mt-1 block text-warn">To save: {missing.join(", ").toLowerCase()}.</span>}
             </p>
             {canManage && (
               <div className="flex flex-wrap gap-2">
@@ -155,7 +158,7 @@ function Editor({ agent, providers, onChange }: { agent: AgentDetail; providers:
                   </Button>
                 )}
                 {editing && (
-                  <Button onClick={() => void saveDraft()} disabled={busy || !dirty}>
+                  <Button onClick={() => void saveDraft()} disabled={busy || !dirty || missing.length > 0}>
                     {busy ? "Saving…" : "Save draft"}
                   </Button>
                 )}

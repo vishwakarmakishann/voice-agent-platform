@@ -98,9 +98,15 @@ function ModelRow({ index, spec, providers, readOnly, onChange, onRemove, list }
             id={`${id}-provider`}
             value={spec.provider}
             disabled={readOnly}
-            // Thinking options are Gemini-only: switching provider clears them.
+            // A model (and its thinking options) belongs to its provider: switching clears them.
             onChange={(e) =>
-              onChange({ ...spec, provider: e.target.value as LlmSpec["provider"], thinking_level: null, thinking_budget: null })
+              onChange({
+                ...spec,
+                provider: e.target.value as LlmSpec["provider"],
+                model: "",
+                thinking_level: null,
+                thinking_budget: null,
+              })
             }
             className={inputClass}
           >
@@ -215,7 +221,10 @@ function LiveSpeechToText({
         <select
           id="stt-provider"
           value={value.provider}
-          onChange={(e) => onChange({ ...value, provider: e.target.value as AgentDefinition["stt"]["provider"] })}
+          // The model and language belong to the provider: switching clears them.
+          onChange={(e) =>
+            onChange({ provider: e.target.value as AgentDefinition["stt"]["provider"], model: "", language: "" })
+          }
           className={inputClass}
         >
           <ProviderOptions available={providers} current={value.provider} />
@@ -259,7 +268,8 @@ function LiveTextToSpeech({
         <select
           id="tts-provider"
           value={value.provider}
-          onChange={(e) => onChange({ ...value, provider: e.target.value as AgentDefinition["tts"]["provider"] })}
+          // A voice belongs to its provider: switching clears it.
+          onChange={(e) => onChange({ provider: e.target.value as AgentDefinition["tts"]["provider"], model: "" })}
           className={inputClass}
         >
           <ProviderOptions available={providers} current={value.provider} />
