@@ -80,9 +80,11 @@ class AnalyticsWorker:
             detail = await CallRepository(session).get_detail(call_id)
         if detail is None:
             return
-        call, turns, tools, _ = detail
+        call = detail.call
         try:
-            result = await analyze(self.llm, build_transcript(call, turns, tools))
+            result = await analyze(
+                self.llm, build_transcript(call, detail.turns, detail.tool_calls)
+            )
         except Exception as exc:
             attempts = call.analysis_attempts
             retry = attempts < self.settings.analytics_max_attempts

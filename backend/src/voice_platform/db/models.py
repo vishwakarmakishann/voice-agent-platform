@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -122,6 +123,30 @@ class UserSession(Base):
     user: Mapped[User] = relationship(lazy="joined")
 
 
+class CallConfigSnapshot(Base):
+    """One distinct agent configuration (see calls/config_snapshot.py), stored once per
+    organization and shared by every call that ran with it."""
+
+    __tablename__ = "call_config_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "content_hash",
+            name="uq_call_config_snapshots_organization_id_content_hash",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+
+
 class Call(TimestampMixin, Base):
     __tablename__ = "calls"
     __table_args__ = (
@@ -146,6 +171,12 @@ class Call(TimestampMixin, Base):
     participant_identity: Mapped[str | None] = mapped_column(String(255))
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # The configuration the agent ran with; None for calls recorded before snapshots existed.
+    config_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("call_config_snapshots.id", ondelete="RESTRICT"),
+        index=True,
     )
 
     status: Mapped[CallStatus] = mapped_column(str_enum(CallStatus, "call_status"), nullable=False)

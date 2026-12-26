@@ -9,16 +9,22 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, Text, Update, and_, cast, func, or_, select, tuple_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from voice_platform.calls.config_snapshot import CallConfig
 from voice_platform.db.base import utcnow
-from voice_platform.db.models import Call, CallError, CallToolCall, CallTurn
+from voice_platform.db.models import (
+    Call,
+    CallConfigSnapshot,
+    CallError,
+    CallToolCall,
+    CallTurn,
+)
 from voice_platform.enums import AnalysisStatus, CallChannel, CallStatus, EndReason, TurnRole
 
 DeletedFilter = Literal["exclude", "only", "include"]
 _OPEN_STATUSES = (CallStatus.PENDING, CallStatus.IN_PROGRESS)
-
-CallDetailRows = tuple[Call, list[CallTurn], list[CallToolCall], list[CallError]]
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +77,17 @@ class CallFilters:
     deleted: DeletedFilter = "exclude"
 
 
+@dataclass
+class CallRecord:
+    """A call with everything recorded about it."""
+
+    call: Call
+    turns: list[CallTurn]
+    tool_calls: list[CallToolCall]
+    errors: list[CallError]
+    config: CallConfig | None  # None for calls recorded before configurations were
+
+
 def encode_cursor(call: Call) -> str:
     raw = f"{call.created_at.isoformat()}|{call.id}"
     return base64.urlsafe_b64encode(raw.encode()).decode()
@@ -105,9 +122,12 @@ class CallRepository:
         organization_id: uuid.UUID,
         participant_identity: str | None,
         models: dict[str, str],
+        config: CallConfig,
     ) -> None:
         """Mark the call in progress. Creates the row if it does not exist (e.g. SIP calls)."""
         call = await self.db.get(Call, call_id)
+        if call is not None and call.organization_id != organization_id:
+            raise ValueError(f"Call {call_id} belongs to another organization than its job")
         if call is None:
             call = Call(
                 id=call_id,
@@ -123,6 +143,34 @@ class CallRepository:
         call.participant_identity = participant_identity
         for field, value in models.items():
             setattr(call, field, value)
+        call.config_snapshot_id = await self._snapshot_id(organization_id, config)
+
+    async def _snapshot_id(self, organization_id: uuid.UUID, config: CallConfig) -> uuid.UUID:
+        """The stored snapshot of `config` in the organization, created on first use."""
+        content_hash = config.content_hash()
+        # DO NOTHING waits for a concurrent insert of the same snapshot, so the SELECT finds it.
+        inserted = await self.db.scalar(
+            pg_insert(CallConfigSnapshot)
+            .values(
+                id=uuid.uuid4(),
+                organization_id=organization_id,
+                content_hash=content_hash,
+                config=config.model_dump(mode="json"),
+            )
+            .on_conflict_do_nothing(index_elements=["organization_id", "content_hash"])
+            .returning(CallConfigSnapshot.id)
+        )
+        if inserted is not None:
+            return inserted
+        existing = await self.db.scalar(
+            select(CallConfigSnapshot.id).where(
+                CallConfigSnapshot.organization_id == organization_id,
+                CallConfigSnapshot.content_hash == content_hash,
+            )
+        )
+        if existing is None:
+            raise RuntimeError(f"Config snapshot {content_hash} is missing after insert")
+        return existing
 
     async def add_turn(self, call_id: uuid.UUID, turn: TurnData) -> None:
         self.db.add(CallTurn(call_id=call_id, **_as_dict(turn)))
@@ -228,7 +276,7 @@ class CallRepository:
 
     # -- analytics queue ------------------------------------------------------
 
-    async def get_detail(self, call_id: uuid.UUID) -> CallDetailRows | None:
+    async def get_detail(self, call_id: uuid.UUID) -> CallRecord | None:
         call = await self.db.get(Call, call_id)
         return await _with_children(self.db, call) if call is not None else None
 
@@ -321,7 +369,7 @@ class OrgCallRepository:
     async def get(self, call_id: uuid.UUID) -> Call | None:
         return await self.db.scalar(select(Call).where(Call.id == call_id, self._in_org))
 
-    async def get_detail(self, call_id: uuid.UUID) -> CallDetailRows | None:
+    async def get_detail(self, call_id: uuid.UUID) -> CallRecord | None:
         call = await self.get(call_id)
         return await _with_children(self.db, call) if call is not None else None
 
@@ -454,7 +502,7 @@ async def _update_calls(db: AsyncSession, statement: Update) -> list[uuid.UUID]:
     return list((await db.scalars(statement.returning(Call.id))).all())
 
 
-async def _with_children(db: AsyncSession, call: Call) -> CallDetailRows:
+async def _with_children(db: AsyncSession, call: Call) -> CallRecord:
     turns = await db.scalars(
         select(CallTurn).where(CallTurn.call_id == call.id).order_by(CallTurn.position)
     )
@@ -464,7 +512,18 @@ async def _with_children(db: AsyncSession, call: Call) -> CallDetailRows:
     errors = await db.scalars(
         select(CallError).where(CallError.call_id == call.id).order_by(CallError.id)
     )
-    return call, list(turns.all()), list(tools.all()), list(errors.all())
+    snapshot = (
+        await db.get(CallConfigSnapshot, call.config_snapshot_id)
+        if call.config_snapshot_id
+        else None
+    )
+    return CallRecord(
+        call=call,
+        turns=list(turns.all()),
+        tool_calls=list(tools.all()),
+        errors=list(errors.all()),
+        config=CallConfig.model_validate(snapshot.config) if snapshot else None,
+    )
 
 
 def _as_dict(obj: Any) -> dict[str, Any]:

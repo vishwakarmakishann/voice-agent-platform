@@ -44,6 +44,7 @@ from livekit.agents.voice.events import (
 from voice_platform.agent.events import EventPublisher
 from voice_platform.agent.persistence import CallWriter
 from voice_platform.agent.tools import build_tools
+from voice_platform.calls.config_snapshot import CallConfig
 from voice_platform.calls.repository import CallOutcome, CallRepository, TurnData
 from voice_platform.config import AgentSettings
 from voice_platform.db.engine import Database
@@ -157,6 +158,9 @@ class CallController:
         room_name = self.ctx.room.name
         identity = participant.identity
         self._caller_identity = identity
+        instructions = self.settings.agent_prompt_file.read_text(encoding="utf-8").strip()
+        # Recorded from the same prompt text the session gets, so the call can be reproduced.
+        config = CallConfig.from_settings(self.settings, instructions)
 
         async def write_start(repo: CallRepository) -> None:
             await repo.start_call(
@@ -166,6 +170,7 @@ class CallController:
                 organization_id=self.organization_id,
                 participant_identity=identity,
                 models=models,
+                config=config,
             )
 
         self.writer.submit("call start", write_start)
@@ -186,7 +191,6 @@ class CallController:
         session.on("error", self._on_error)
         session.on("close", self._on_close)
 
-        instructions = self.settings.agent_prompt_file.read_text(encoding="utf-8").strip()
         await session.start(
             agent=Agent(instructions=instructions, tools=build_tools(self.settings)),
             room=self.ctx.room,

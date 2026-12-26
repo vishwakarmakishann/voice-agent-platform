@@ -2,7 +2,7 @@
 
 import { ArrowLeft, Check, Copy, Wrench } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { Badge, Button, Card, CardHeader, cx, EmptyState, ErrorNotice, Spinner, StatusBadge } from "@/components/ui";
@@ -377,13 +377,83 @@ function Metrics({ call }: { call: CallDetail }) {
   );
 }
 
+type Rows = [string, string][];
+type RecordedConfig = NonNullable<CallDetail["config"]>;
+
+function DefinitionRows({ rows }: { rows: Rows }) {
+  return (
+    <dl className="divide-y divide-line">
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex justify-between gap-6 px-5 py-3 text-sm">
+          <dt className="shrink-0 text-ink-3">{label}</dt>
+          <dd className="text-right font-mono text-[13px] break-words whitespace-pre-line text-ink">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function SectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <h3 className="border-y border-line bg-subtle px-5 py-2 text-xs font-semibold tracking-wide text-ink-3 uppercase">
+      {children}
+    </h3>
+  );
+}
+
+const joined = (...parts: (string | number | null | undefined)[]) =>
+  parts.filter((part) => part !== null && part !== undefined && part !== "").join(" · ") || "—";
+
+function configRows(config: RecordedConfig): Rows {
+  const { stt, tts, turn_handling: turn } = config;
+  const llm = config.llm
+    .map((m, i) =>
+      joined(
+        `${i + 1}. ${m.provider} ${m.model}`,
+        m.temperature !== null && m.temperature !== undefined ? `temperature ${m.temperature}` : null,
+        m.thinking_level ? `thinking ${m.thinking_level}` : null,
+        m.thinking_budget !== null && m.thinking_budget !== undefined ? `thinking budget ${m.thinking_budget}` : null,
+      ),
+    )
+    .join("\n");
+  const turnSettings = [
+    turn.turn_detection && `turn detection ${turn.turn_detection}`,
+    turn.endpointing_min_delay !== null && `endpointing min ${turn.endpointing_min_delay}s`,
+    turn.endpointing_max_delay !== null && `endpointing max ${turn.endpointing_max_delay}s`,
+    turn.interruption_mode && `interruptions ${turn.interruption_mode}`,
+    turn.interruption_min_duration !== null && `interruption min ${turn.interruption_min_duration}s`,
+    turn.preemptive_generation !== null && `preemptive generation ${turn.preemptive_generation ? "on" : "off"}`,
+  ].filter(Boolean);
+  return [
+    ["Speech-to-text", joined(stt.provider, stt.model, stt.language)],
+    [
+      "STT connection",
+      stt.connect_timeout_seconds === null && stt.max_retries === null
+        ? "LiveKit defaults"
+        : joined(
+            stt.connect_timeout_seconds !== null ? `${stt.connect_timeout_seconds}s per attempt` : null,
+            stt.max_retries !== null ? `${stt.max_retries} retries` : null,
+          ),
+    ],
+    [config.llm.length > 1 ? "Language models (in order)" : "Language model", llm],
+    ...(config.llm.length > 1
+      ? ([["Per-model timeout", config.llm_attempt_timeout_seconds !== null ? `${config.llm_attempt_timeout_seconds}s` : "LiveKit default"]] as Rows)
+      : []),
+    ["Text-to-speech", joined(tts.provider, tts.model)],
+    ["Turn handling", turnSettings.length ? turnSettings.join("\n") : "LiveKit defaults"],
+    ["Greeting", config.greeting ?? "None (waits for the caller)"],
+    ["STT failure message", config.stt_failure_message ?? "None"],
+    ["Tools", config.tools.length ? config.tools.join(", ") : "None"],
+    ["Timezone", config.timezone ?? "—"],
+    ["Recording", config.recording_enabled ? "On" : "Off"],
+  ];
+}
+
 function Configuration({ call }: { call: CallDetail }) {
-  const model = (provider: string | null | undefined, name: string | null | undefined) =>
-    [provider, name].filter(Boolean).join(" · ") || "—";
-  const rows: [string, string][] = [
-    ["Speech-to-text", model(call.stt_provider, call.stt_model)],
-    ["Language model", model(call.llm_provider, call.llm_model)],
-    ["Text-to-speech", model(call.tts_provider, call.tts_model)],
+  const callRows: Rows = [
+    ["Speech-to-text used", joined(call.stt_provider, call.stt_model)],
+    ["Language model that answered", joined(call.llm_provider, call.llm_model)],
+    ["Text-to-speech used", joined(call.tts_provider, call.tts_model)],
     ["Channel", humanize(call.channel)],
     ["Participant", call.participant_identity ?? "—"],
     ["Room", call.room_name],
@@ -391,14 +461,33 @@ function Configuration({ call }: { call: CallDetail }) {
     ["Ended", formatDateTime(call.ended_at)],
     ["Analysis", `${humanize(call.analysis_status)}${call.analysis_attempts ? ` (${call.analysis_attempts} attempt${call.analysis_attempts > 1 ? "s" : ""})` : ""}`],
   ];
+  const config = call.config;
   return (
-    <dl className="divide-y divide-line">
-      {rows.map(([label, value]) => (
-        <div key={label} className="flex justify-between gap-6 px-5 py-3 text-sm">
-          <dt className="text-ink-3">{label}</dt>
-          <dd className="text-right font-mono text-[13px] break-all text-ink">{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <div>
+      <SectionTitle>This call</SectionTitle>
+      <DefinitionRows rows={callRows} />
+      <SectionTitle>Agent configuration</SectionTitle>
+      {config ? (
+        <>
+          <DefinitionRows rows={configRows(config)} />
+          <details className="group border-t border-line px-5 py-3 text-sm">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-4">
+              <span className="text-ink-3">Prompt</span>
+              <span className="font-mono text-[13px] text-ink-2" title={config.prompt_sha256}>
+                fingerprint {config.prompt_sha256.slice(0, 12)} · <span className="text-accent group-open:hidden">show</span>
+                <span className="hidden text-accent group-open:inline">hide</span>
+              </span>
+            </summary>
+            <pre className="mt-3 max-h-96 overflow-auto rounded-control bg-subtle p-3 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap text-ink">
+              {config.prompt}
+            </pre>
+          </details>
+        </>
+      ) : (
+        <p className="px-5 py-4 text-sm text-ink-3">
+          Not recorded: this call was made before agent configurations were captured.
+        </p>
+      )}
+    </div>
   );
 }

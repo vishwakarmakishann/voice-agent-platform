@@ -44,7 +44,8 @@ next. Tick items as they ship.
 - [ ] Release pipeline: push images tagged with the git SHA to a registry
 
 ### Product and UX
-- [ ] Prompt and greeting management in the dashboard (versioned), instead of files and env
+- [x] Per-call configuration snapshot: every call records the exact agent configuration it ran with
+- [ ] Agents per organization, managed in the dashboard with versions (draft / published), instead of files and env
 - [ ] Call search by transcript text (Postgres full-text)
 - [x] Organizations (multi-tenancy) with per-organization roles; password change and platform-admin password reset
 - [ ] Email invitations; per-organization API keys; optional SSO (OIDC)

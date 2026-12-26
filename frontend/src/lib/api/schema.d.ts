@@ -382,6 +382,36 @@ export interface components {
          * @enum {string}
          */
         CallChannel: "web" | "sip" | "other";
+        /** CallConfig */
+        CallConfig: {
+            /**
+             * Format Version
+             * @default 1
+             * @constant
+             */
+            format_version: 1;
+            /** Greeting */
+            greeting: string | null;
+            /** Llm */
+            llm: components["schemas"]["LlmSpec"][];
+            /** Llm Attempt Timeout Seconds */
+            llm_attempt_timeout_seconds: number | null;
+            /** Prompt */
+            prompt: string;
+            /** Prompt Sha256 */
+            prompt_sha256: string;
+            /** Recording Enabled */
+            recording_enabled: boolean;
+            stt: components["schemas"]["SttConfig"];
+            /** Stt Failure Message */
+            stt_failure_message: string | null;
+            /** Timezone */
+            timezone: string | null;
+            /** Tools */
+            tools: string[];
+            tts: components["schemas"]["TtsConfig"];
+            turn_handling: components["schemas"]["TurnHandlingConfig"];
+        };
         /** CallDetail */
         CallDetail: {
             /** Analysis Attempts */
@@ -394,6 +424,7 @@ export interface components {
             /** Avg E2E Latency Ms */
             avg_e2e_latency_ms: number | null;
             channel: components["schemas"]["CallChannel"];
+            config: components["schemas"]["CallConfig"] | null;
             /**
              * Created At
              * Format: date-time
@@ -573,6 +604,28 @@ export interface components {
             p95: number | null;
             /** Samples */
             samples: number;
+        };
+        /**
+         * LlmSpec
+         * @description One language model: provider, model and its generation options.
+         *
+         *     Thinking options are Gemini features: `thinking_level` for Gemini 3 models, `thinking_budget`
+         *     (tokens, 0 disables thinking) for Gemini 2.5 models. Unset values use the provider's default.
+         */
+        LlmSpec: {
+            /** Model */
+            model: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "groq" | "google";
+            /** Temperature */
+            temperature?: number | null;
+            /** Thinking Budget */
+            thinking_budget?: number | null;
+            /** Thinking Level */
+            thinking_level?: ("minimal" | "low" | "medium" | "high") | null;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -786,6 +839,22 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** SttConfig */
+        SttConfig: {
+            /** Connect Timeout Seconds */
+            connect_timeout_seconds: number | null;
+            /** Language */
+            language: string;
+            /** Max Retries */
+            max_retries: number | null;
+            /** Model */
+            model: string;
+            /**
+             * Provider
+             * @constant
+             */
+            provider: "deepgram";
+        };
         /** ToolCallOut */
         ToolCallOut: {
             /** After Position */
@@ -805,6 +874,34 @@ export interface components {
             name: string;
             /** Output */
             output: string | null;
+        };
+        /** TtsConfig */
+        TtsConfig: {
+            /** Model */
+            model: string;
+            /**
+             * Provider
+             * @constant
+             */
+            provider: "deepgram";
+        };
+        /**
+         * TurnHandlingConfig
+         * @description Unset values mean the LiveKit Agents defaults of the agent's pinned SDK version.
+         */
+        TurnHandlingConfig: {
+            /** Endpointing Max Delay */
+            endpointing_max_delay: number | null;
+            /** Endpointing Min Delay */
+            endpointing_min_delay: number | null;
+            /** Interruption Min Duration */
+            interruption_min_duration: number | null;
+            /** Interruption Mode */
+            interruption_mode: ("vad" | "adaptive") | null;
+            /** Preemptive Generation */
+            preemptive_generation: boolean | null;
+            /** Turn Detection */
+            turn_detection: ("vad" | "stt") | null;
         };
         /** TurnOut */
         TurnOut: {
