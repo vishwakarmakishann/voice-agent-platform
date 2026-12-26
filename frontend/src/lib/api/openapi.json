@@ -709,6 +709,17 @@
             ],
             "title": "Timezone"
           },
+          "tool_filler_delay_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Filler Delay Seconds"
+          },
           "tools": {
             "items": {
               "type": "string"
