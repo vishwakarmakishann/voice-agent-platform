@@ -282,6 +282,21 @@ class BuiltinToolSetting(TimestampMixin, Base):
     )
 
 
+class AgentWorker(Base):
+    """A running agent worker, registered with LiveKit, and when it last said it is alive."""
+
+    __tablename__ = "agent_workers"
+
+    # LiveKit's worker id.
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    agent_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    host: Mapped[str] = mapped_column(String(255), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+
+
 class CallConfigSnapshot(Base):
     """One distinct agent configuration (see calls/config_snapshot.py), stored once per
     organization and shared by every call that ran with it."""
@@ -355,6 +370,8 @@ class Call(TimestampMixin, Base):
     # Set by LiveKit's room_finished webhook; the housekeeping sweep abandons calls the agent
     # still has not finalized a grace period after this.
     room_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the agent joined the call's room (LiveKit webhook); none: it never did.
+    agent_joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     duration_ms: Mapped[int | None] = mapped_column(Integer)
 
     stt_provider: Mapped[str | None] = mapped_column(String(64))

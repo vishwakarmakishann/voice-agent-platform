@@ -20,9 +20,11 @@ from voice_platform.agent_definitions.repository import AgentRepository
 from voice_platform.api.app import create_app
 from voice_platform.auth.passwords import hash_password
 from voice_platform.config import ApiSettings
+from voice_platform.db.base import utcnow
 from voice_platform.db.engine import Database
 from voice_platform.db.models import Organization, OrganizationMember, User
 from voice_platform.enums import MemberRole
+from voice_platform.workers import record_heartbeat
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -79,7 +81,8 @@ async def clean_db(db: Database) -> Database:
         await session.execute(
             text(
                 "TRUNCATE call_errors, call_tool_calls, call_turns, calls, call_config_snapshots,"
-                " agent_versions, agents, tools, builtin_tool_settings, user_sessions,"
+                " agent_versions, agents, tools, builtin_tool_settings, agent_workers,"
+                " user_sessions,"
                 " organization_members, users, organizations"
             )
         )
@@ -172,6 +175,16 @@ async def agents(
             )
             created[slug] = AgentRef(agent.id, version.id)
     return created
+
+
+@pytest.fixture
+async def agent_online(clean_db: Database, settings: ApiSettings) -> str:
+    """A registered agent worker that has just reported in, so calls can start."""
+    async with clean_db.session() as session:
+        await record_heartbeat(
+            session, "AW_test", agent_name=settings.agent_name, host="test", started_at=utcnow()
+        )
+    return "AW_test"
 
 
 @pytest.fixture
