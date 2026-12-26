@@ -12,10 +12,15 @@ from voice_platform.agent.persistence import CallWriter
 from voice_platform.analytics import worker as worker_module
 from voice_platform.analytics.analyzer import AnalysisError, AnalysisResult
 from voice_platform.analytics.worker import AnalyticsWorker
-from voice_platform.calls.repository import CallOutcome, CallRepository, TurnData
+from voice_platform.calls.repository import (
+    CallOutcome,
+    CallRepository,
+    OrgCallRepository,
+    TurnData,
+)
 from voice_platform.config import ApiSettings
 from voice_platform.db.engine import Database
-from voice_platform.db.models import Call
+from voice_platform.db.models import Call, Organization
 from voice_platform.enums import (
     AnalysisStatus,
     CallChannel,
@@ -33,9 +38,12 @@ async def _get(db: Database, call_id: uuid.UUID) -> Call:
     return call
 
 
-async def test_writer_applies_writes_in_order_and_drains(clean_db: Database) -> None:
+async def test_writer_applies_writes_in_order_and_drains(
+    clean_db: Database, orgs: dict[str, Organization]
+) -> None:
     """A SIP-style call: no row exists beforehand; the first write creates it."""
     call_id = uuid.uuid4()
+    org_id = orgs["acme"].id
     writer = CallWriter(clean_db, call_id)
 
     async def start(repo: CallRepository) -> None:
@@ -43,6 +51,7 @@ async def test_writer_applies_writes_in_order_and_drains(clean_db: Database) -> 
             call_id,
             room_name="sip-room",
             channel=CallChannel.SIP,
+            organization_id=org_id,
             participant_identity="+15550100",
             models={"stt_provider": "deepgram"},
         )
@@ -75,11 +84,14 @@ async def test_writer_applies_writes_in_order_and_drains(clean_db: Database) -> 
 
     call = await _get(clean_db, call_id)
     assert call.channel is CallChannel.SIP and call.status is CallStatus.COMPLETED
+    assert call.organization_id == org_id
     assert call.turn_count == 5 and call.avg_e2e_latency_ms == 300
     assert call.analysis_status is AnalysisStatus.PENDING and call.analysis_available_at
 
 
-async def test_writer_survives_a_failing_write(clean_db: Database) -> None:
+async def test_writer_survives_a_failing_write(
+    clean_db: Database, orgs: dict[str, Organization]
+) -> None:
     call_id = uuid.uuid4()
     writer = CallWriter(clean_db, call_id, retry_delays=())
 
@@ -88,7 +100,12 @@ async def test_writer_survives_a_failing_write(clean_db: Database) -> None:
 
     async def start(repo: CallRepository) -> None:
         await repo.start_call(
-            call_id, room_name="r", channel=CallChannel.WEB, participant_identity=None, models={}
+            call_id,
+            room_name="r",
+            channel=CallChannel.WEB,
+            organization_id=orgs["acme"].id,
+            participant_identity=None,
+            models={},
         )
 
     writer.submit("broken", broken)
@@ -98,11 +115,13 @@ async def test_writer_survives_a_failing_write(clean_db: Database) -> None:
 
 
 async def _finished_call(
-    db: Database, *, analysis: AnalysisStatus = AnalysisStatus.PENDING
+    db: Database, org: Organization, *, analysis: AnalysisStatus = AnalysisStatus.PENDING
 ) -> uuid.UUID:
     async with db.session() as session:
         repo = CallRepository(session)
-        call = await repo.create_web_call(f"room-{uuid.uuid4()}", None)
+        call = await OrgCallRepository(session, org.id).create_web_call(
+            f"room-{uuid.uuid4()}", None
+        )
         call_id = call.id
         await repo.add_turn(call_id, TurnData(1, TurnRole.USER, "Can you help?"))
         await repo.finalize(
@@ -129,10 +148,13 @@ def analytics(settings: ApiSettings, clean_db: Database) -> AnalyticsWorker:
 
 
 async def test_analytics_success(
-    analytics: AnalyticsWorker, clean_db: Database, monkeypatch: pytest.MonkeyPatch
+    analytics: AnalyticsWorker,
+    clean_db: Database,
+    orgs: dict[str, Organization],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    call_id = await _finished_call(clean_db)
-    skipped = await _finished_call(clean_db, analysis=AnalysisStatus.SKIPPED)
+    call_id = await _finished_call(clean_db, orgs["acme"])
+    skipped = await _finished_call(clean_db, orgs["acme"], analysis=AnalysisStatus.SKIPPED)
     seen: list[str] = []
 
     async def fake_analyze(_: Any, transcript: str) -> AnalysisResult:
@@ -156,9 +178,12 @@ async def test_analytics_success(
 
 
 async def test_analytics_retries_then_fails(
-    analytics: AnalyticsWorker, clean_db: Database, monkeypatch: pytest.MonkeyPatch
+    analytics: AnalyticsWorker,
+    clean_db: Database,
+    orgs: dict[str, Organization],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    call_id = await _finished_call(clean_db)
+    call_id = await _finished_call(clean_db, orgs["acme"])
 
     async def failing(_: Any, __: str) -> AnalysisResult:
         raise AnalysisError("bad json")
@@ -178,12 +203,12 @@ async def test_analytics_retries_then_fails(
 
 
 async def test_housekeeping_abandons_stale_calls(
-    analytics: AnalyticsWorker, clean_db: Database
+    analytics: AnalyticsWorker, clean_db: Database, orgs: dict[str, Organization]
 ) -> None:
     async with clean_db.session() as session:
-        repo = CallRepository(session)
-        stale = (await repo.create_web_call("never-joined", None)).id
-        fresh = (await repo.create_web_call("just-created", None)).id
+        acme = OrgCallRepository(session, orgs["acme"].id)
+        stale = (await acme.create_web_call("never-joined", None)).id
+        fresh = (await acme.create_web_call("just-created", None)).id
         await session.execute(
             update(Call)
             .where(Call.id == stale)
@@ -195,17 +220,19 @@ async def test_housekeeping_abandons_stale_calls(
 
 
 async def test_housekeeping_abandons_unfinalized_finished_rooms(
-    analytics: AnalyticsWorker, clean_db: Database
+    analytics: AnalyticsWorker, clean_db: Database, orgs: dict[str, Organization]
 ) -> None:
     async with clean_db.session() as session:
         repo = CallRepository(session)
-        crashed = (await repo.create_web_call("room-crashed", None)).id
-        finalizing = (await repo.create_web_call("room-finalizing", None)).id
+        acme = OrgCallRepository(session, orgs["acme"].id)
+        crashed = (await acme.create_web_call("room-crashed", None)).id
+        finalizing = (await acme.create_web_call("room-finalizing", None)).id
         for call_id, room in ((crashed, "room-crashed"), (finalizing, "room-finalizing")):
             await repo.start_call(
                 call_id,
                 room_name=room,
                 channel=CallChannel.WEB,
+                organization_id=orgs["acme"].id,
                 participant_identity="web-caller",
                 models={},
             )

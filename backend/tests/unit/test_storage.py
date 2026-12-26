@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,9 @@ async def test_put_and_resolve(tmp_path: Path) -> None:
     storage = LocalStorage(tmp_path / "store")
     source = tmp_path / "in.ogg"
     source.write_bytes(b"abc")
-    key = recording_key("123")
+    org_id, call_id = uuid.uuid4(), uuid.uuid4()
+    key = recording_key(org_id, call_id)
+    assert key == f"recordings/{org_id}/{call_id}.ogg"
     assert await storage.put_file(key, source) == 3
     path = storage.local_path(key)
     assert path is not None and path.read_bytes() == b"abc"

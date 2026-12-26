@@ -7,8 +7,10 @@ A real-time voice agent with an operations dashboard, built on [LiveKit](https:/
 - **Every call is stored**: transcript, per-turn latency (STT, end-of-turn, LLM, TTS, end-to-end),
   tool calls, errors, token usage and a stereo recording (caller and agent on separate channels).
 - **Every call is analyzed** after it ends: summary, sentiment, satisfaction and resolution.
-- **Dashboard** with call history, call detail with audio playback, analytics, and user
-  management. Sign-in with roles (admin, viewer).
+- **Dashboard** with call history, call detail with audio playback, analytics and member
+  management.
+- **Organizations**: several companies can share one installation, each seeing only its own calls.
+  People can belong to several organizations with a role in each (owner, admin, viewer).
 - **Providers are configuration**: Deepgram for speech, Groq or Google Gemini for the language
   model. Nothing provider- or model-specific is hard-coded.
 
@@ -36,7 +38,8 @@ Requirements: Docker with Compose v2.
 ```bash
 cp .env.example .env               # add DEEPGRAM_API_KEY and GROQ_API_KEY (or GOOGLE_API_KEY)
 make docker-up                     # builds and starts postgres, livekit, api, agent, analytics, web
-make docker-user EMAIL=you@example.com   # create your admin account (asks for a password)
+make docker-user EMAIL=you@example.com   # your platform-admin account (asks for a password)
+make docker-org NAME="Acme" SLUG=acme OWNER=you@example.com   # your first organization
 ```
 
 Open <http://localhost:3000> and sign in. Stop with `make docker-down` (data is kept in volumes).
@@ -55,9 +58,10 @@ createdb --owner voice voice_platform
 make setup                         # creates .env, installs backend + frontend deps and LiveKit
 #    edit .env: provider API keys, and DATABASE_URL if your credentials differ
 
-# 3. Database schema and your account
+# 3. Database schema, your account and your first organization
 make migrate
-make user EMAIL=you@example.com
+make user EMAIL=you@example.com                       # platform admin (asks for a password)
+make org NAME="Acme" SLUG=acme OWNER=you@example.com  # you become its owner
 
 # 4. Run everything in one terminal
 make dev

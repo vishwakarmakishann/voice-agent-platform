@@ -9,9 +9,9 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from livekit import api as lkapi
 
-from voice_platform.api.deps import AdminUser, CurrentUser, SessionDep, SettingsDep, StorageDep
+from voice_platform.api.deps import OrgCtx, OrgManager, SessionDep, SettingsDep, StorageDep
 from voice_platform.api.schemas import CallDetail, CallPage, CallSummary, StartCallResponse
-from voice_platform.calls.repository import CallFilters, CallRepository, DeletedFilter
+from voice_platform.calls.repository import CallFilters, DeletedFilter, OrgCallRepository
 from voice_platform.db.models import Call
 from voice_platform.enums import CallChannel, CallStatus
 
@@ -28,13 +28,20 @@ def _summary_data(call: Call) -> dict[str, object]:
 
 @router.post("", response_model=StartCallResponse, status_code=status.HTTP_201_CREATED)
 async def start_call(
-    request: Request, user: CurrentUser, session: SessionDep, settings: SettingsDep
+    request: Request, ctx: OrgCtx, session: SessionDep, settings: SettingsDep
 ) -> StartCallResponse:
     """Create a call and a LiveKit token for a new, private room with the agent dispatched to it."""
+    user = ctx.user
     request.app.state.call_limiter.check(str(user.id))
     room_name = f"call-{uuid.uuid4()}"
-    call = await CallRepository(session).create_web_call(room_name, user.id)
-    metadata = json.dumps({"call_id": str(call.id), "channel": CallChannel.WEB.value})
+    call = await OrgCallRepository(session, ctx.organization.id).create_web_call(room_name, user.id)
+    metadata = json.dumps(
+        {
+            "call_id": str(call.id),
+            "organization_id": str(ctx.organization.id),
+            "channel": CallChannel.WEB.value,
+        }
+    )
     token = (
         lkapi.AccessToken(settings.livekit_api_key, settings.livekit_api_secret.get_secret_value())
         .with_identity(f"web-{user.id}-{uuid.uuid4().hex[:8]}")
@@ -63,7 +70,7 @@ async def start_call(
 
 @router.get("", response_model=CallPage)
 async def list_calls(
-    _: CurrentUser,
+    ctx: OrgCtx,
     session: SessionDep,
     status_: Annotated[CallStatus | None, Query(alias="status")] = None,
     channel: CallChannel | None = None,
@@ -85,7 +92,7 @@ async def list_calls(
         deleted=deleted,
     )
     try:
-        rows, next_cursor = await CallRepository(session).list_calls(
+        rows, next_cursor = await OrgCallRepository(session, ctx.organization.id).list_calls(
             filters, limit=limit, cursor=cursor
         )
     except ValueError as exc:
@@ -96,8 +103,8 @@ async def list_calls(
 
 
 @router.get("/{call_id}", response_model=CallDetail)
-async def get_call(call_id: uuid.UUID, _: CurrentUser, session: SessionDep) -> CallDetail:
-    detail = await CallRepository(session).get_detail(call_id)
+async def get_call(call_id: uuid.UUID, ctx: OrgCtx, session: SessionDep) -> CallDetail:
+    detail = await OrgCallRepository(session, ctx.organization.id).get_detail(call_id)
     if detail is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")
     call, turns, tools, errors = detail
@@ -110,10 +117,10 @@ async def get_call(call_id: uuid.UUID, _: CurrentUser, session: SessionDep) -> C
 
 @router.get("/{call_id}/recording", response_class=FileResponse)
 async def get_recording(
-    call_id: uuid.UUID, _: CurrentUser, session: SessionDep, storage: StorageDep
+    call_id: uuid.UUID, ctx: OrgCtx, session: SessionDep, storage: StorageDep
 ) -> FileResponse:
     """Stream the call recording (supports HTTP Range requests for seeking)."""
-    call = await CallRepository(session).get(call_id)
+    call = await OrgCallRepository(session, ctx.organization.id).get(call_id)
     if call is None or call.recording_key is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Recording not found")
     path = storage.local_path(call.recording_key)
@@ -128,18 +135,18 @@ async def get_recording(
 
 
 @router.delete("/{call_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_call(call_id: uuid.UUID, _: AdminUser, session: SessionDep) -> None:
-    if not await CallRepository(session).set_deleted(call_id, True):
+async def delete_call(call_id: uuid.UUID, ctx: OrgManager, session: SessionDep) -> None:
+    if not await OrgCallRepository(session, ctx.organization.id).set_deleted(call_id, True):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")
 
 
 @router.post("/{call_id}/restore", status_code=status.HTTP_204_NO_CONTENT)
-async def restore_call(call_id: uuid.UUID, _: AdminUser, session: SessionDep) -> None:
-    if not await CallRepository(session).set_deleted(call_id, False):
+async def restore_call(call_id: uuid.UUID, ctx: OrgManager, session: SessionDep) -> None:
+    if not await OrgCallRepository(session, ctx.organization.id).set_deleted(call_id, False):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")
 
 
 @router.post("/{call_id}/reanalyze", status_code=status.HTTP_202_ACCEPTED)
-async def reanalyze_call(call_id: uuid.UUID, _: AdminUser, session: SessionDep) -> None:
-    if not await CallRepository(session).request_analysis(call_id):
+async def reanalyze_call(call_id: uuid.UUID, ctx: OrgManager, session: SessionDep) -> None:
+    if not await OrgCallRepository(session, ctx.organization.id).request_analysis(call_id):
         raise HTTPException(status.HTTP_409_CONFLICT, "Call not found or still in progress")

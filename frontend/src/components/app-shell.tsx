@@ -2,31 +2,61 @@
 
 import { useConnectionState } from "@livekit/components-react";
 import { ConnectionState } from "livekit-client";
-import { BarChart3, LogOut, Mic, PanelLeftClose, PanelLeftOpen, PhoneCall, Sparkles, Users } from "lucide-react";
+import {
+  BarChart3,
+  Building2,
+  KeyRound,
+  LogOut,
+  Mic,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PhoneCall,
+  Sparkles,
+  UserCog,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { cx } from "@/components/ui";
+import { cx, EmptyState, inputClass } from "@/components/ui";
 import { useCall } from "@/features/console/call-provider";
 import { PRODUCT_NAME } from "@/lib/brand";
-import { formatClock } from "@/lib/format";
+import { formatClock, humanize } from "@/lib/format";
 
 type NavItem = { href: string; label: string; icon: typeof Mic };
-type NavGroup = { title: string; items: NavItem[]; adminOnly?: boolean };
+/** Who sees a group: members of the active organization, its owners and admins, or platform admins. */
+type Audience = "member" | "manager" | "platform";
+type NavGroup = { title: string; items: NavItem[]; audience: Audience };
 
 const NAV: NavGroup[] = [
-  { title: "Agent", items: [{ href: "/console", label: "Voice Console", icon: Mic }] },
-  { title: "Data & logs", items: [{ href: "/calls", label: "Call History", icon: PhoneCall }] },
-  { title: "Monitor", items: [{ href: "/analytics", label: "Analytics", icon: BarChart3 }] },
-  { title: "Admin", items: [{ href: "/users", label: "Users", icon: Users }], adminOnly: true },
+  { title: "Agent", audience: "member", items: [{ href: "/console", label: "Voice Console", icon: Mic }] },
+  {
+    title: "Data & logs",
+    audience: "member",
+    items: [{ href: "/calls", label: "Call History", icon: PhoneCall }],
+  },
+  { title: "Monitor", audience: "member", items: [{ href: "/analytics", label: "Analytics", icon: BarChart3 }] },
+  { title: "Organization", audience: "manager", items: [{ href: "/members", label: "Members", icon: Users }] },
+  {
+    title: "Platform",
+    audience: "platform",
+    items: [
+      { href: "/organizations", label: "Organizations", icon: Building2 },
+      { href: "/accounts", label: "Accounts", icon: UserCog },
+    ],
+  },
 ];
+
+/** Pages that show an organization's data, so they need an active organization. */
+const ORGANIZATION_PAGES = ["/console", "/calls", "/analytics", "/members"];
 
 const SIDEBAR_KEY = "vp.sidebar-collapsed";
 
 function pageTitle(pathname: string): string {
   if (pathname.startsWith("/calls/")) return "Call Details";
+  if (pathname === "/account") return "Account";
   for (const group of NAV) {
     for (const item of group.items) if (pathname === item.href) return item.label;
   }
@@ -70,9 +100,90 @@ function CallStatusPill() {
   );
 }
 
+/** Shows the active organization; with several memberships, switches between them. */
+function OrganizationSwitcher() {
+  const { user, membership, switchOrganization } = useAuth();
+  const { phase } = useCall();
+  const [error, setError] = useState<string>();
+  if (user.organizations.length === 0) return null;
+  // Switching mid-call would show the call under another organization's pages.
+  const inCall = phase === "starting" || phase === "live";
+
+  async function onChange(organizationId: string) {
+    setError(undefined);
+    try {
+      await switchOrganization(organizationId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not switch organization");
+    }
+  }
+
+  return (
+    <div className="px-3 pb-5">
+      <label htmlFor="organization" className="mb-1 block px-1 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">
+        Organization
+      </label>
+      {user.organizations.length === 1 && membership ? (
+        <p className="truncate rounded-control border border-line bg-surface px-3 py-2 text-sm font-medium">
+          {membership.organization.name}
+        </p>
+      ) : (
+        <select
+          id="organization"
+          value={membership?.organization.id ?? ""}
+          disabled={inCall}
+          title={inCall ? "End the call to switch organization" : undefined}
+          onChange={(e) => void onChange(e.target.value)}
+          className={inputClass}
+        >
+          {!membership && (
+            <option value="" disabled>
+              Choose an organization
+            </option>
+          )}
+          {user.organizations.map((m) => (
+            <option key={m.organization.id} value={m.organization.id}>
+              {m.organization.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {error && (
+        <p role="alert" className="mt-1 px-1 text-xs text-bad">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function NoOrganization() {
+  const { user } = useAuth();
+  return (
+    <EmptyState icon={<Building2 className="size-8" aria-hidden />} title="No organization selected">
+      {user.organizations.length > 0
+        ? "Choose an organization in the sidebar to see its calls."
+        : user.is_platform_admin
+          ? (
+            <>
+              You are not a member of any organization. Create one, or add yourself to one, on the{" "}
+              <Link href="/organizations" className="font-medium text-accent hover:underline">
+                Organizations
+              </Link>{" "}
+              page.
+            </>
+          )
+          : "You are not a member of any organization yet. Ask an organization admin to add you."}
+    </EmptyState>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { user, isAdmin, signOut } = useAuth();
+  const { user, membership, canManage, signOut } = useAuth();
+  const visible = (audience: Audience) =>
+    audience === "platform" ? user.is_platform_admin : audience === "manager" ? canManage : Boolean(membership);
+  const needsOrganization = ORGANIZATION_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`));
   // The shell only renders on the client (after the session check), so localStorage is safe here.
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_KEY) === "1");
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -99,8 +210,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         </span>
         <span className="text-[17px] font-semibold tracking-tight">{PRODUCT_NAME}</span>
       </div>
+      <OrganizationSwitcher />
       <nav className="flex-1 space-y-6 overflow-y-auto px-3">
-        {NAV.filter((group) => isAdmin || !group.adminOnly).map((group) => (
+        {NAV.filter((group) => visible(group.audience)).map((group) => (
           <div key={group.title}>
             <p className="mb-2 px-3 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">
               {group.title}
@@ -128,14 +240,26 @@ export function AppShell({ children }: { children: ReactNode }) {
       </nav>
       <div className="border-t border-line px-5 py-4">
         <p className="truncate text-sm font-medium">{user.display_name ?? user.email}</p>
-        <p className="text-xs text-ink-3 capitalize">{user.role}</p>
-        <button
-          type="button"
-          onClick={() => void signOut()}
-          className="mt-2 flex items-center gap-1.5 text-xs font-medium text-ink-3 hover:text-ink"
-        >
-          <LogOut className="size-3.5" aria-hidden /> Sign out
-        </button>
+        <p className="text-xs text-ink-3">
+          {membership ? humanize(membership.role) : "No organization"}
+          {user.is_platform_admin && " · Platform admin"}
+        </p>
+        <div className="mt-2 flex items-center gap-4">
+          <Link
+            href="/account"
+            onClick={() => setMobileOpen(false)}
+            className="flex items-center gap-1.5 text-xs font-medium text-ink-3 hover:text-ink"
+          >
+            <KeyRound className="size-3.5" aria-hidden /> Account
+          </Link>
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="flex items-center gap-1.5 text-xs font-medium text-ink-3 hover:text-ink"
+          >
+            <LogOut className="size-3.5" aria-hidden /> Sign out
+          </button>
+        </div>
       </div>
     </aside>
   );
@@ -175,7 +299,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
           <CallStatusPill />
         </header>
-        <main className="min-h-0 flex-1 overflow-y-auto px-5 py-6 lg:px-8">{children}</main>
+        {/* Keyed by organization: switching remounts the page, so nothing of the previous one stays. */}
+        <main key={membership?.organization.id ?? "none"} className="min-h-0 flex-1 overflow-y-auto px-5 py-6 lg:px-8">
+          {needsOrganization && !membership ? <NoOrganization /> : children}
+        </main>
       </div>
     </div>
   );

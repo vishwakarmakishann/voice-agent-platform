@@ -73,23 +73,42 @@ def _ms(seconds: float | None) -> float | None:
     return round(seconds * 1000, 1) if seconds is not None else None
 
 
-def parse_job_metadata(raw: str | None) -> tuple[uuid.UUID, CallChannel]:
-    """The API dispatches web calls with {"call_id": ...}. Anything else gets a new call id."""
-    if raw:
-        try:
-            data = json.loads(raw)
-            return uuid.UUID(str(data["call_id"])), CallChannel(data.get("channel", "web"))
-        except (ValueError, KeyError, TypeError):
-            logger.warning("Ignoring invalid job metadata")
-    return uuid.uuid4(), CallChannel.OTHER
+@dataclasses.dataclass(frozen=True)
+class JobMetadata:
+    call_id: uuid.UUID
+    organization_id: uuid.UUID
+    channel: CallChannel
+
+
+def parse_job_metadata(raw: str | None) -> JobMetadata | None:
+    """The call and organization a job belongs to, or None if the metadata does not say.
+
+    The API dispatches web calls with {"call_id", "organization_id", "channel"}; telephony
+    dispatch will do the same. A job without them cannot be attributed to an organization.
+    """
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        return JobMetadata(
+            call_id=uuid.UUID(str(data["call_id"])),
+            organization_id=uuid.UUID(str(data["organization_id"])),
+            channel=CallChannel(data.get("channel", CallChannel.WEB.value)),
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 class CallController:
-    def __init__(self, ctx: JobContext, settings: AgentSettings, storage: Storage) -> None:
+    def __init__(
+        self, ctx: JobContext, settings: AgentSettings, storage: Storage, metadata: JobMetadata
+    ) -> None:
         self.ctx = ctx
         self.settings = settings
         self.storage = storage
-        self.call_id, self.channel = parse_job_metadata(ctx.job.metadata)
+        self.call_id = metadata.call_id
+        self.organization_id = metadata.organization_id
+        self.channel = metadata.channel
         self.db = Database(settings, pool_size=1, max_overflow=1)
         self.writer = CallWriter(self.db, self.call_id)
         self.session: AgentSession | None = None
@@ -144,6 +163,7 @@ class CallController:
                 self.call_id,
                 room_name=room_name,
                 channel=channel,
+                organization_id=self.organization_id,
                 participant_identity=identity,
                 models=models,
             )
@@ -452,7 +472,7 @@ class CallController:
         if not source.is_file() or source.stat().st_size == 0:
             logger.warning("No recording produced for this call")
             return
-        key = recording_key(str(self.call_id))
+        key = recording_key(self.organization_id, self.call_id)
         try:
             outcome.recording_size_bytes = await self.storage.put_file(key, source)
             outcome.recording_key = key

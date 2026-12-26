@@ -46,7 +46,8 @@ next. Tick items as they ship.
 ### Product and UX
 - [ ] Prompt and greeting management in the dashboard (versioned), instead of files and env
 - [ ] Call search by transcript text (Postgres full-text)
-- [ ] Password change and admin password reset in the dashboard; optional SSO (OIDC)
+- [x] Organizations (multi-tenancy) with per-organization roles; password change and platform-admin password reset
+- [ ] Email invitations; per-organization API keys; optional SSO (OIDC)
 - [ ] Browser end-to-end tests (Playwright) for sign-in, console and call detail
 - [ ] Dark mode
 

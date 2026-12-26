@@ -19,7 +19,12 @@ from livekit.agents.stt import STTError
 from livekit.agents.voice.events import CloseReason, ErrorEvent
 
 from tests.factories import agent_settings
-from voice_platform.agent.call import _CLOSE_REASON_OUTCOME, CallController, parse_job_metadata
+from voice_platform.agent.call import (
+    _CLOSE_REASON_OUTCOME,
+    CallController,
+    JobMetadata,
+    parse_job_metadata,
+)
 from voice_platform.agent.tools import build_tools, spoken_time
 from voice_platform.enums import CallChannel, CallStatus, EndReason
 from voice_platform.providers import build_pipeline, plugin_modules
@@ -29,13 +34,13 @@ def test_every_close_reason_has_an_outcome() -> None:
     assert set(_CLOSE_REASON_OUTCOME) == set(CloseReason)
 
 
-def test_job_metadata_parsing() -> None:
-    call_id = uuid.uuid4()
-    parsed = parse_job_metadata(json.dumps({"call_id": str(call_id), "channel": "web"}))
-    assert parsed == (call_id, CallChannel.WEB)
-    for raw in (None, "", "not json", json.dumps({"channel": "web"})):
-        new_id, channel = parse_job_metadata(raw)
-        assert isinstance(new_id, uuid.UUID) and channel is CallChannel.OTHER
+def test_job_metadata_names_the_call_and_its_organization() -> None:
+    call_id, org_id = uuid.uuid4(), uuid.uuid4()
+    raw = json.dumps({"call_id": str(call_id), "organization_id": str(org_id), "channel": "web"})
+    assert parse_job_metadata(raw) == JobMetadata(call_id, org_id, CallChannel.WEB)
+    without_org = json.dumps({"call_id": str(call_id), "channel": "web"})
+    for invalid in (None, "", "not json", json.dumps({"channel": "web"}), without_org):
+        assert parse_job_metadata(invalid) is None
 
 
 def _turn_kwargs(**overrides: Any) -> dict[str, Any]:

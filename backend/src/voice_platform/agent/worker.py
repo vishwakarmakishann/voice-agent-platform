@@ -13,7 +13,7 @@ from typing import Any
 
 from livekit.agents import AgentServer, JobContext, JobProcess, cli
 
-from voice_platform.agent.call import CallController
+from voice_platform.agent.call import CallController, parse_job_metadata
 from voice_platform.config import get_agent_settings
 from voice_platform.logging_setup import install_call_id_filter
 from voice_platform.providers import plugin_modules
@@ -42,8 +42,14 @@ def prewarm(proc: JobProcess) -> None:
 
 async def entrypoint(ctx: JobContext) -> None:
     install_call_id_filter()
+    metadata = parse_job_metadata(ctx.job.metadata)
+    if metadata is None:
+        # Nothing can be recorded for a call that belongs to no organization.
+        logger.error("Refusing job %s: its metadata names no call and organization", ctx.job.id)
+        ctx.shutdown(reason="job metadata names no call and organization")
+        return
     settings = get_agent_settings()
-    controller = CallController(ctx, settings, build_storage(settings))
+    controller = CallController(ctx, settings, build_storage(settings), metadata)
     _controllers[ctx.job.id] = controller
     await controller.start()
 

@@ -54,7 +54,7 @@ function CopyId({ id }: { id: string }) {
 }
 
 function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }) {
-  const { isAdmin } = useAuth();
+  const { canManage } = useAuth();
   const [tab, setTab] = useState<Tab>("timeline");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<Error>();
@@ -97,7 +97,7 @@ function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }
               <CopyId id={call.id} />
             </div>
           </div>
-          {isAdmin && (
+          {canManage && (
             <div className="flex gap-2">
               <Button
                 variant="secondary"

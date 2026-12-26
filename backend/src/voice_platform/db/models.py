@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
@@ -28,11 +29,11 @@ from voice_platform.enums import (
     CallChannel,
     CallStatus,
     EndReason,
+    MemberRole,
     Resolution,
     Satisfaction,
     Sentiment,
     TurnRole,
-    UserRole,
 )
 
 
@@ -43,9 +44,55 @@ class User(TimestampMixin, Base):
     email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True)
     display_name: Mapped[str | None] = mapped_column(String(200))
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    role: Mapped[UserRole] = mapped_column(str_enum(UserRole, "user_role"), nullable=False)
+    # Operates the platform: creates organizations and manages user accounts. Seeing an
+    # organization's calls still requires a membership in it.
+    is_platform_admin: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The organization a new login opens in (the last one the user switched to).
+    last_organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        # use_alter: users and organizations reference each other.
+        ForeignKey("organizations.id", ondelete="SET NULL", use_alter=True),
+    )
+
+
+# Lowercase letters, digits and inner hyphens; 1-63 characters (a DNS label).
+SLUG_PATTERN = r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+
+
+class Organization(TimestampMixin, Base):
+    """A tenant: every call belongs to exactly one organization."""
+
+    __tablename__ = "organizations"
+    __table_args__ = (CheckConstraint(f"slug ~ '{SLUG_PATTERN}'", name="slug_format"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    slug: Mapped[str] = mapped_column(String(63), nullable=False, unique=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+
+class OrganizationMember(TimestampMixin, Base):
+    __tablename__ = "organization_members"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    role: Mapped[MemberRole] = mapped_column(str_enum(MemberRole, "member_role"), nullable=False)
+
+    organization: Mapped[Organization] = relationship(lazy="joined")
+    user: Mapped[User] = relationship(lazy="joined")
 
 
 class UserSession(Base):
@@ -67,6 +114,10 @@ class UserSession(Base):
         DateTime(timezone=True), nullable=False, default=utcnow
     )
     user_agent: Mapped[str | None] = mapped_column(String(500))
+    # The organization this session is working in; membership is re-checked on every request.
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="SET NULL")
+    )
 
     user: Mapped[User] = relationship(lazy="joined")
 
@@ -74,7 +125,7 @@ class UserSession(Base):
 class Call(TimestampMixin, Base):
     __tablename__ = "calls"
     __table_args__ = (
-        Index("ix_calls_listing", "deleted_at", text("created_at DESC")),
+        Index("ix_calls_org_listing", "organization_id", "deleted_at", text("created_at DESC")),
         Index(
             "ix_calls_analysis_queue",
             "analysis_available_at",
@@ -84,6 +135,10 @@ class Call(TimestampMixin, Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # RESTRICT: deleting an organization must be an explicit purge, never a cascade side effect.
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False
+    )
     room_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     channel: Mapped[CallChannel] = mapped_column(
         str_enum(CallChannel, "call_channel"), nullable=False

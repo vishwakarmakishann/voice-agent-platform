@@ -4,6 +4,11 @@ import type { components, paths } from "./schema";
 
 export type Schemas = components["schemas"];
 export type User = Schemas["UserOut"];
+export type Me = Schemas["MeOut"];
+export type Membership = Schemas["MembershipOut"];
+export type MemberRole = Membership["role"];
+export type Member = Schemas["MemberOut"];
+export type OrganizationSummary = Schemas["OrganizationSummary"];
 export type CallSummary = Schemas["CallSummary"];
 export type CallDetail = Schemas["CallDetail"];
 export type Stats = Schemas["StatsOut"];

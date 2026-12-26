@@ -13,7 +13,7 @@
 | **LiveKit server** | `scripts/`, `docker-compose.yml` | WebRTC media server. Self-hosted, or LiveKit Cloud by changing configuration only. | LiveKit cluster |
 
 `api`, `agent` and `analytics` are one Python package and one Docker image, started with
-different commands (`voice-platform api|agent|analytics|migrate|create-user|openapi`). They share
+different commands (`voice-platform api|agent|analytics|migrate|create-user|create-org|openapi`). They share
 configuration, models, the repository layer and logging, so there is no internal API to keep in
 sync between them.
 
@@ -88,7 +88,16 @@ Enumerations are `VARCHAR` with `CHECK` constraints. All timestamps are `timesta
 ## Security model
 
 - Every API endpoint except health checks and the signed LiveKit webhook requires a session.
-  Deleting or restoring calls, re-running analysis and managing users require the `admin` role.
+- **Organizations (tenants).** Every call belongs to one organization. A session works in one
+  active organization at a time, and every call, recording and statistics query is scoped to it
+  in one place (`OrgCallRepository`); a call of another organization answers 404, exactly like a
+  call that does not exist. Membership is re-checked on every request, so a removed member loses
+  access at once. The agent only accepts jobs whose metadata names the call and organization.
+- **Roles are per organization.** Viewers read; admins also delete, restore and re-analyze calls
+  and manage members; owners can additionally grant or revoke the owner role and rename the
+  organization. An organization always keeps at least one owner. **Platform admins** create
+  organizations and manage accounts (deactivate, reset passwords), but see an organization's calls
+  only if they are a member of it.
 - State-changing requests must carry an `Origin` (or `Referer`) listed in `WEB_ORIGINS` (CSRF
   protection on top of `SameSite=Lax`).
 - Sign-in and call creation are rate-limited. Unknown emails and wrong passwords get identical

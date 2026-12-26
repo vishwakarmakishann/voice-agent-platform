@@ -5,9 +5,12 @@ from __future__ import annotations
 from enum import StrEnum
 
 
-class UserRole(StrEnum):
-    ADMIN = "admin"
-    VIEWER = "viewer"
+class MemberRole(StrEnum):
+    """A user's role within one organization."""
+
+    OWNER = "owner"  # everything, including granting and revoking the owner role
+    ADMIN = "admin"  # manages members (except owners) and the organization's calls
+    VIEWER = "viewer"  # read-only
 
 
 class CallChannel(StrEnum):
