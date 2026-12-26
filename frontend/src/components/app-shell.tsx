@@ -6,6 +6,8 @@ import {
   BarChart3,
   Bot,
   Building2,
+  ChevronRight,
+  Ellipsis,
   KeyRound,
   LogOut,
   Mic,
@@ -27,7 +29,8 @@ import { useCall } from "@/features/console/call-provider";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { formatClock, humanize } from "@/lib/format";
 
-type NavItem = { href: string; label: string; icon: typeof Mic };
+/** `short`: the label in the phone tab bar, where space is tight. */
+type NavItem = { href: string; label: string; short?: string; icon: typeof Mic };
 /** Who sees a group: members of the active organization, its owners and admins, or platform admins. */
 type Audience = "member" | "manager" | "platform";
 type NavGroup = { title: string; items: NavItem[]; audience: Audience };
@@ -37,7 +40,7 @@ const NAV: NavGroup[] = [
     title: "Agent",
     audience: "member",
     items: [
-      { href: "/console", label: "Voice Console", icon: Mic },
+      { href: "/console", label: "Voice Console", short: "Console", icon: Mic },
       { href: "/agents", label: "Agents", icon: Bot },
       { href: "/tools", label: "Tools", icon: Wrench },
     ],
@@ -45,7 +48,7 @@ const NAV: NavGroup[] = [
   {
     title: "Data & logs",
     audience: "member",
-    items: [{ href: "/calls", label: "Call History", icon: PhoneCall }],
+    items: [{ href: "/calls", label: "Call History", short: "Calls", icon: PhoneCall }],
   },
   { title: "Monitor", audience: "member", items: [{ href: "/analytics", label: "Analytics", icon: BarChart3 }] },
   { title: "Organization", audience: "manager", items: [{ href: "/members", label: "Members", icon: Users }] },
@@ -64,6 +67,21 @@ const ORGANIZATION_PAGES = ["/console", "/agents", "/tools", "/calls", "/analyti
 
 const SIDEBAR_KEY = "vp.sidebar-collapsed";
 
+/** On phones, the bottom tab bar: the pages used most; everything else is under "More". */
+const MOBILE_TABS = ["/console", "/calls", "/agents"];
+
+function isActive(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** The navigation groups the signed-in user may see. */
+function useNavGroups(): NavGroup[] {
+  const { user, membership, canManage } = useAuth();
+  const visible = (audience: Audience) =>
+    audience === "platform" ? user.is_platform_admin : audience === "manager" ? canManage : Boolean(membership);
+  return NAV.filter((group) => visible(group.audience));
+}
+
 function pageTitle(pathname: string): string {
   if (pathname.startsWith("/calls/")) return "Call Details";
   if (pathname === "/agents/new") return "New agent";
@@ -71,6 +89,7 @@ function pageTitle(pathname: string): string {
   if (pathname === "/tools/new") return "New tool";
   if (pathname.startsWith("/tools/")) return "Tool";
   if (pathname === "/account") return "Account";
+  if (pathname === "/more") return "More";
   for (const group of NAV) {
     for (const item of group.items) if (pathname === item.href) return item.label;
   }
@@ -115,7 +134,7 @@ function CallStatusPill() {
 }
 
 /** Shows the active organization; with several memberships, switches between them. */
-function OrganizationSwitcher() {
+function OrganizationSwitcher({ className = "px-3 pb-5" }: { className?: string }) {
   const { user, membership, switchOrganization } = useAuth();
   const { phase } = useCall();
   const [error, setError] = useState<string>();
@@ -133,7 +152,7 @@ function OrganizationSwitcher() {
   }
 
   return (
-    <div className="px-3 pb-5">
+    <div className={className}>
       <label htmlFor="organization" className="mb-1 block px-1 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">
         Organization
       </label>
@@ -192,21 +211,109 @@ function NoOrganization() {
   );
 }
 
+/** Phones: the main pages as tabs at the bottom of the screen, within thumb reach. */
+function TabBar() {
+  const pathname = usePathname();
+  const groups = useNavGroups();
+  const items = groups.flatMap((group) => group.items);
+  const tabs = MOBILE_TABS.map((href) => items.find((item) => item.href === href)).filter(
+    (item): item is NavItem => item !== undefined,
+  );
+  const moreActive = !tabs.some((tab) => isActive(pathname, tab.href));
+  const tabClass = (active: boolean) =>
+    cx(
+      "flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium",
+      active ? "text-accent" : "text-ink-3",
+    );
+  return (
+    <nav
+      aria-label="Primary"
+      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+    >
+      {tabs.map(({ href, label, short, icon: Icon }) => {
+        const active = isActive(pathname, href);
+        return (
+          <Link key={href} href={href} aria-current={active ? "page" : undefined} className={tabClass(active)}>
+            <Icon className="size-[22px]" aria-hidden />
+            {short ?? label}
+          </Link>
+        );
+      })}
+      <Link href="/more" aria-current={moreActive ? "page" : undefined} className={tabClass(moreActive)}>
+        <Ellipsis className="size-[22px]" aria-hidden />
+        More
+      </Link>
+    </nav>
+  );
+}
+
+/** Phones: everything not in the tab bar, plus the organization and the account. */
+export function MoreMenu() {
+  const pathname = usePathname();
+  const { user, membership, signOut } = useAuth();
+  const groups = useNavGroups()
+    .map((group) => ({ ...group, items: group.items.filter((item) => !MOBILE_TABS.includes(item.href)) }))
+    .filter((group) => group.items.length > 0);
+  const row = "flex min-h-12 items-center gap-3 px-4 text-[15px] text-ink";
+  return (
+    <div className="mx-auto max-w-lg space-y-5">
+      <div className="flex items-center gap-3 px-1">
+        <span className="flex size-11 items-center justify-center rounded-full bg-ink text-base font-semibold text-white">
+          {(user.display_name ?? user.email).slice(0, 1).toUpperCase()}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate font-semibold">{user.display_name ?? user.email}</p>
+          <p className="text-sm text-ink-3">
+            {membership ? humanize(membership.role) : "No organization"}
+            {user.is_platform_admin && " · Platform admin"}
+          </p>
+        </div>
+      </div>
+      <OrganizationSwitcher className="" />
+      {groups.map((group) => (
+        <section key={group.title}>
+          <h2 className="mb-2 px-1 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">{group.title}</h2>
+          <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
+            {group.items.map(({ href, label, icon: Icon }) => (
+              <li key={href}>
+                <Link href={href} aria-current={isActive(pathname, href) ? "page" : undefined} className={row}>
+                  <Icon className="size-5 text-ink-3" aria-hidden />
+                  <span className="flex-1">{label}</span>
+                  <ChevronRight className="size-4 text-ink-4" aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
+        <li>
+          <Link href="/account" className={row}>
+            <KeyRound className="size-5 text-ink-3" aria-hidden />
+            <span className="flex-1">Account</span>
+            <ChevronRight className="size-4 text-ink-4" aria-hidden />
+          </Link>
+        </li>
+        <li>
+          <button type="button" onClick={() => void signOut()} className={cx(row, "w-full text-bad")}>
+            <LogOut className="size-5" aria-hidden />
+            Sign out
+          </button>
+        </li>
+      </ul>
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { user, membership, canManage, signOut } = useAuth();
-  const visible = (audience: Audience) =>
-    audience === "platform" ? user.is_platform_admin : audience === "manager" ? canManage : Boolean(membership);
-  const needsOrganization = ORGANIZATION_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`));
+  const { user, membership, signOut } = useAuth();
+  const groups = useNavGroups();
+  const needsOrganization = ORGANIZATION_PAGES.some((page) => isActive(pathname, page));
   // The shell only renders on the client (after the session check), so localStorage is safe here.
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_KEY) === "1");
-  const [mobileOpen, setMobileOpen] = useState(false);
 
   function toggleSidebar() {
-    if (window.matchMedia("(max-width: 1023px)").matches) {
-      setMobileOpen((open) => !open);
-      return;
-    }
     setCollapsed((value) => {
       localStorage.setItem(SIDEBAR_KEY, value ? "0" : "1");
       return !value;
@@ -226,18 +333,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
       <OrganizationSwitcher />
       <nav className="flex-1 space-y-6 overflow-y-auto px-3">
-        {NAV.filter((group) => visible(group.audience)).map((group) => (
+        {groups.map((group) => (
           <div key={group.title}>
             <p className="mb-2 px-3 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">
               {group.title}
             </p>
             {group.items.map(({ href, label, icon: Icon }) => {
-              const active = pathname === href || pathname.startsWith(`${href}/`);
+              const active = isActive(pathname, href);
               return (
                 <Link
                   key={href}
                   href={href}
-                  onClick={() => setMobileOpen(false)}
                   aria-current={active ? "page" : undefined}
                   className={cx(
                     "flex items-center gap-3 rounded-control px-3 py-2.5 text-sm",
@@ -259,11 +365,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {user.is_platform_admin && " · Platform admin"}
         </p>
         <div className="mt-2 flex items-center gap-4">
-          <Link
-            href="/account"
-            onClick={() => setMobileOpen(false)}
-            className="flex items-center gap-1.5 text-xs font-medium text-ink-3 hover:text-ink"
-          >
+          <Link href="/account" className="flex items-center gap-1.5 text-xs font-medium text-ink-3 hover:text-ink">
             <KeyRound className="size-3.5" aria-hidden /> Account
           </Link>
           <button
@@ -279,45 +381,37 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      {/* Desktop sidebar */}
+    <div className="flex h-dvh overflow-hidden">
+      {/* Wide screens: the sidebar. Phones: the tab bar below. */}
       <div className={cx("hidden shrink-0 lg:block", collapsed && "lg:hidden")}>{sidebar}</div>
-      {/* Mobile drawer */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <button
-            type="button"
-            aria-label="Close navigation"
-            className="absolute inset-0 bg-black/25"
-            onClick={() => setMobileOpen(false)}
-          />
-          <div className="relative h-full w-64 shadow-xl">{sidebar}</div>
-        </div>
-      )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-15 shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-5">
-          <div className="flex items-center gap-3">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-4 pt-[env(safe-area-inset-top)] lg:px-5">
+          <div className="flex h-14 min-w-0 items-center gap-3 lg:h-15">
             <button
               type="button"
               onClick={toggleSidebar}
-              aria-label="Toggle navigation"
-              className="flex size-9 items-center justify-center rounded-control border border-line text-ink-2 hover:bg-hover"
+              aria-label={collapsed ? "Show navigation" : "Hide navigation"}
+              className="hidden size-9 items-center justify-center rounded-control border border-line text-ink-2 hover:bg-hover lg:flex"
             >
               {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
             </button>
-            <span className="flex items-center gap-2 text-[15px] font-semibold">
-              <Sparkles className="size-4 text-accent" aria-hidden />
-              {pageTitle(pathname)}
+            <span className="flex min-w-0 items-center gap-2 text-[17px] font-semibold lg:text-[15px]">
+              <Sparkles className="size-4 shrink-0 text-accent" aria-hidden />
+              <span className="truncate">{pageTitle(pathname)}</span>
             </span>
           </div>
           <CallStatusPill />
         </header>
         {/* Keyed by organization: switching remounts the page, so nothing of the previous one stays. */}
-        <main key={membership?.organization.id ?? "none"} className="min-h-0 flex-1 overflow-y-auto px-5 py-6 lg:px-8">
+        <main
+          key={membership?.organization.id ?? "none"}
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-4 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:px-8 lg:py-6"
+        >
           {needsOrganization && !membership ? <NoOrganization /> : children}
         </main>
       </div>
+      <TabBar />
     </div>
   );
 }

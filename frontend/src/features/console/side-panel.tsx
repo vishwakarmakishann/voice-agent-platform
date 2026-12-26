@@ -36,10 +36,10 @@ const END_REASONS: Record<NonNullable<CallDetail["end_reason"]>, string> = {
 const POLL_MS = 2000;
 const POLL_LIMIT_MS = 120_000;
 
-export function SidePanel({ onNewCall }: { onNewCall: () => void }) {
+export function SidePanel({ onNewCall, className }: { onNewCall: () => void; className?: string }) {
   const { phase, callId } = useCall();
   return (
-    <aside className="flex w-full shrink-0 flex-col gap-5 lg:w-80 xl:w-96">
+    <aside className={cx("flex w-full shrink-0 flex-col gap-4 lg:w-80 lg:gap-5 xl:w-96", className)}>
       {phase === "ended" && callId ? (
         <CallSummary callId={callId} onNewCall={onNewCall} />
       ) : phase === "live" || phase === "starting" ? (

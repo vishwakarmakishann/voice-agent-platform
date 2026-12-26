@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BarVisualizer,
   useConnectionState,
   useLocalParticipant,
   useRoomContext,
@@ -149,7 +150,7 @@ export function Console() {
   }
   const room = useRoomContext();
   const connection = useConnectionState();
-  const { state: agentState } = useVoiceAssistant();
+  const { state: agentState, audioTrack } = useVoiceAssistant();
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
   const segments = useLiveSegments(localParticipant.identity);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -181,6 +182,7 @@ export function Console() {
     await start({ agent_id: selected.id, draft: testDraft });
   }
 
+  const inCall = phase === "live" || phase === "starting";
   const status = phase === "live" ? "Live call" : phase === "ended" ? "Call ended" : "New call";
   const title =
     calling && (phase === "live" || phase === "ended")
@@ -188,10 +190,16 @@ export function Console() {
       : status;
 
   return (
-    <div className="flex h-full flex-col gap-5 lg:flex-row">
-      <Card className="flex min-h-[28rem] min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="flex items-center justify-between gap-4 border-b border-line px-6 py-4">
-          <h1 className="text-lg font-semibold">{title}</h1>
+    <div className="flex h-full flex-col gap-4 lg:flex-row lg:gap-5">
+      {/* Phones: during a call the conversation fills the screen. */}
+      <Card
+        className={cx(
+          "flex min-w-0 flex-col overflow-hidden lg:min-h-[28rem] lg:flex-1",
+          inCall ? "min-h-0 flex-1" : "shrink-0",
+        )}
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 lg:px-6 lg:py-4">
+          <h1 className="min-w-0 truncate text-base font-semibold lg:text-lg">{title}</h1>
           <Badge tone={connected ? "good" : "neutral"}>
             <span className={cx("size-1.5 rounded-full", connected ? "bg-good" : "bg-ink-4")} />
             {connected
@@ -204,8 +212,15 @@ export function Console() {
           </Badge>
         </div>
 
-        {phase !== "live" && phase !== "starting" && (
-          <div className="border-b border-line px-6 py-3">
+        {inCall && (
+          // Phones only: the live panel (with its visualizer) is hidden during a call.
+          <div className="flex h-12 items-center justify-center border-b border-line text-accent lg:hidden">
+            <BarVisualizer state={agentState} trackRef={audioTrack} barCount={7} className="h-8 w-40" />
+          </div>
+        )}
+
+        {!inCall && (
+          <div className="border-b border-line px-4 py-3 lg:px-6">
             {agents.error ? (
               <ErrorNotice error={agents.error} onRetry={agents.reload} />
             ) : agents.data ? (
@@ -216,14 +231,14 @@ export function Console() {
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5" aria-live="polite">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 lg:px-6 lg:py-5" aria-live="polite">
           {error && (
             <div className="mb-4">
               <ErrorNotice error={error} onDismiss={clearError} />
             </div>
           )}
           {rows.length === 0 && !thinking ? (
-            <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+            <div className="flex h-full flex-col items-center justify-center gap-3 py-4 text-center lg:py-0">
               <span className="flex size-14 items-center justify-center rounded-full bg-subtle">
                 <Mic className="size-6 text-ink-3" aria-hidden />
               </span>
@@ -266,70 +281,75 @@ export function Console() {
           )}
         </div>
 
-        <form onSubmit={send} className="flex items-center gap-3 border-t border-line px-6 py-4">
-          <div className="relative flex-1">
-            <label htmlFor="message" className="sr-only">
-              Message
-            </label>
-            <input
-              id="message"
-              value={draft}
-              maxLength={MAX_MESSAGE_LENGTH}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={connected ? "Type a message…" : "Start a call to enable messaging"}
-              disabled={!connected}
-              className="w-full rounded-full border border-line-strong bg-surface py-3 pr-14 pl-5 text-[15px] placeholder:text-ink-4 focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none disabled:bg-subtle"
-            />
-            <button
-              type="submit"
-              aria-label="Send message"
-              disabled={!connected || !draft.trim()}
-              className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-ink text-white disabled:bg-line-strong"
-            >
-              <ArrowUp className="size-4" aria-hidden />
-            </button>
-          </div>
-          {phase === "live" ? (
-            <>
-              <button
-                type="button"
-                onClick={() => void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)}
-                aria-label={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"}
-                aria-pressed={!isMicrophoneEnabled}
+        {phase === "live" ? (
+          <form onSubmit={send} className="flex items-center gap-2 border-t border-line px-3 py-3 lg:gap-3 lg:px-6 lg:py-4">
+            <div className="relative min-w-0 flex-1">
+              <label htmlFor="message" className="sr-only">
+                Message
+              </label>
+              <input
+                id="message"
+                value={draft}
+                maxLength={MAX_MESSAGE_LENGTH}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={connected ? "Type a message…" : "Connecting…"}
                 disabled={!connected}
-                className={cx(
-                  "flex size-12 items-center justify-center rounded-full border",
-                  isMicrophoneEnabled
-                    ? "border-line-strong bg-surface text-ink hover:bg-hover"
-                    : "border-bad-line bg-bad-subtle text-bad",
-                )}
-              >
-                {isMicrophoneEnabled ? <Mic className="size-5" /> : <MicOff className="size-5" />}
-              </button>
+                enterKeyHint="send"
+                className="w-full rounded-full border border-line-strong bg-surface py-3 pr-14 pl-5 text-base placeholder:text-ink-4 focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none disabled:bg-subtle lg:text-[15px]"
+              />
               <button
-                type="button"
-                onClick={() => void room.disconnect()}
-                aria-label="End call"
-                className="flex size-12 items-center justify-center rounded-full bg-bad text-white hover:opacity-90"
+                type="submit"
+                aria-label="Send message"
+                disabled={!connected || !draft.trim()}
+                className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-ink text-white disabled:bg-line-strong"
               >
-                <PhoneOff className="size-5" />
+                <ArrowUp className="size-4" aria-hidden />
               </button>
-            </>
-          ) : (
+            </div>
+            <button
+              type="button"
+              onClick={() => void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)}
+              aria-label={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"}
+              aria-pressed={!isMicrophoneEnabled}
+              disabled={!connected}
+              className={cx(
+                "flex size-12 shrink-0 items-center justify-center rounded-full border",
+                isMicrophoneEnabled
+                  ? "border-line-strong bg-surface text-ink hover:bg-hover"
+                  : "border-bad-line bg-bad-subtle text-bad",
+              )}
+            >
+              {isMicrophoneEnabled ? <Mic className="size-5" /> : <MicOff className="size-5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => void room.disconnect()}
+              aria-label="End call"
+              className="flex size-12 shrink-0 items-center justify-center rounded-full bg-bad text-white hover:opacity-90"
+            >
+              <PhoneOff className="size-5" />
+            </button>
+          </form>
+        ) : (
+          <div className="flex justify-end border-t border-line px-4 py-3 lg:px-6 lg:py-4">
             <button
               type="button"
               onClick={() => void startCall()}
               disabled={phase === "starting" || !callable}
-              className="flex h-12 items-center gap-2 rounded-full bg-ink px-5 text-sm font-medium text-white hover:bg-ink-2 disabled:bg-ink-4"
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink px-6 text-base font-medium text-white hover:bg-ink-2 disabled:bg-ink-4 lg:w-auto lg:text-sm"
             >
               <Phone className="size-4" aria-hidden />
               {phase === "starting" ? "Starting…" : phase === "ended" ? "New call" : "Start call"}
             </button>
-          )}
-        </form>
+          </div>
+        )}
       </Card>
 
-      <SidePanel onNewCall={() => void startCall()} />
+      <SidePanel
+        onNewCall={() => void startCall()}
+        // Phones: hidden during a call; after it, the summary comes before the transcript.
+        className={cx(inCall && "hidden lg:flex", phase === "ended" && "order-first lg:order-none")}
+      />
     </div>
   );
 }

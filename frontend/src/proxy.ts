@@ -23,6 +23,7 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Pages only: not the API proxy, Next.js assets or files with an extension.
-  matcher: ["/((?!api/|_next/|.*\\..*).*)"],
+  // Pages only: not the API proxy, Next.js assets, the generated app icons or files with an
+  // extension (the manifest included): the install prompt fetches those before signing in.
+  matcher: ["/((?!api/|_next/|icon/|apple-icon|.*\\..*).*)"],
 };

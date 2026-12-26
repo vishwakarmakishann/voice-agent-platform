@@ -6,6 +6,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useS
 
 import { api, type Schemas, type StartCallRequest, unwrap } from "@/lib/api/client";
 import { type AppEvent, APP_EVENTS_TOPIC, parseAppEvent } from "@/lib/protocol";
+import { useWakeLock } from "@/lib/use-wake-lock";
 
 import type { LoggedEvent } from "./conversation";
 
@@ -93,6 +94,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const onEvent = useCallback((event: AppEvent) => {
     setEvents((prev) => [...prev, { ...event, receivedAt: Date.now() }]);
   }, []);
+
+  useWakeLock(phase === "live");
 
   // End a call no agent joined, instead of leaving the caller in silence.
   useEffect(() => {
