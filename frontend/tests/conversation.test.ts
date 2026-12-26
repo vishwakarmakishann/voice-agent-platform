@@ -64,4 +64,21 @@ describe("buildConversation", () => {
     const rows = buildConversation([turn(1, "user", "hi", 15, 15)], pending, []);
     expect(rows.filter((r) => r.kind === "pending").map((r) => r.key)).toEqual(["p2"]);
   });
+  it("collapses a retry loop of identical errors into one row that shows the latest outcome", () => {
+    const error = (recoverable: boolean, receivedAt: number): LoggedEvent => ({
+      v: 1,
+      type: "error",
+      after_position: 1,
+      source: "stt",
+      message: "failed to connect to deepgram",
+      recoverable,
+      receivedAt,
+    });
+    const other: LoggedEvent = { v: 1, type: "error", after_position: 1, source: "tts", message: "timeout", recoverable: true, receivedAt: 9 };
+    const rows = buildConversation([turn(1, "assistant", "Hi!", 1), error(true, 2), error(true, 3), error(false, 4), other], [], []);
+    const errors = rows.filter((r) => r.kind === "error");
+    expect(errors).toHaveLength(2);
+    expect(errors[0]).toMatchObject({ key: "error-1-0", count: 3, error: { recoverable: false } });
+    expect(errors[1]).toMatchObject({ count: 1, error: { source: "tts" } });
+  });
 });

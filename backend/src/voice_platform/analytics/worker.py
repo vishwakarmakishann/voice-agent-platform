@@ -60,6 +60,7 @@ class AnalyticsWorker:
             abandoned = await repo.abandon_stale(
                 pending_before=now - timedelta(minutes=s.call_pending_timeout_minutes),
                 started_before=now - timedelta(minutes=s.call_max_duration_minutes),
+                room_finished_before=now - timedelta(minutes=s.call_finalize_grace_minutes),
             )
             requeued = await repo.requeue_stuck_analysis(
                 now - timedelta(minutes=s.analytics_running_timeout_minutes)

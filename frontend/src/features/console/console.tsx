@@ -12,6 +12,7 @@ import { ArrowUp, Mic, MicOff, Phone, PhoneOff, TriangleAlert, Wrench } from "lu
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge, Card, cx, ErrorNotice } from "@/components/ui";
+import { errorOutcome, errorSourceLabel } from "@/lib/errors";
 import { formatClock, formatMs } from "@/lib/format";
 import { CHAT_TOPIC } from "@/lib/protocol";
 
@@ -297,13 +298,15 @@ function ConversationRow({ row }: { row: Row }) {
       </li>
     );
   }
-  const { error } = row;
+  const { error, count } = row;
   return (
     <li className="flex justify-center">
       <span className="inline-flex max-w-xl items-start gap-1.5 rounded-control border border-bad-line bg-bad-subtle px-3 py-1.5 text-xs text-bad">
         <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         <span>
-          <strong className="uppercase">{error.source}</strong> {error.message}
+          <strong>{errorSourceLabel(error.source)}:</strong> {error.message}
+          {count > 1 && <span className="ml-1 font-semibold tabular-nums">×{count}</span>}
+          <span className="ml-1 text-ink-3">· {errorOutcome(error)}</span>
         </span>
       </span>
     </li>

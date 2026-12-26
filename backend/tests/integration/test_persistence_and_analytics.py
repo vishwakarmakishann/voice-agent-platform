@@ -192,3 +192,31 @@ async def test_housekeeping_abandons_stale_calls(
     await analytics.run_once()
     assert (await _get(clean_db, stale)).status is CallStatus.ABANDONED
     assert (await _get(clean_db, fresh)).status is CallStatus.PENDING
+
+
+async def test_housekeeping_abandons_unfinalized_finished_rooms(
+    analytics: AnalyticsWorker, clean_db: Database
+) -> None:
+    async with clean_db.session() as session:
+        repo = CallRepository(session)
+        crashed = (await repo.create_web_call("room-crashed", None)).id
+        finalizing = (await repo.create_web_call("room-finalizing", None)).id
+        for call_id, room in ((crashed, "room-crashed"), (finalizing, "room-finalizing")):
+            await repo.start_call(
+                call_id,
+                room_name=room,
+                channel=CallChannel.WEB,
+                participant_identity="web-caller",
+                models={},
+            )
+        await repo.mark_room_finished("room-crashed")
+        await repo.mark_room_finished("room-finalizing")
+        await session.execute(
+            update(Call)
+            .where(Call.id == crashed)
+            .values(room_finished_at=datetime.now(UTC) - timedelta(hours=1))
+        )
+    await analytics.run_once()
+    assert (await _get(clean_db, crashed)).status is CallStatus.ABANDONED
+    # Within the grace period the agent may still write the outcome.
+    assert (await _get(clean_db, finalizing)).status is CallStatus.IN_PROGRESS

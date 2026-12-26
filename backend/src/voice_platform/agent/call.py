@@ -3,13 +3,15 @@
 Lifecycle:
 1. `start()` (from the LiveKit entrypoint) connects, builds the pipeline, wires events and starts
    the AgentSession. Persistence is queued through `CallWriter`, never awaited on the audio path.
-2. LiveKit closes the session (caller hangs up, `end_call`, error or worker shutdown).
+2. The session closes: the caller hangs up, the agent uses `end_call` or ends the call because
+   speech recognition is unavailable, an error, or worker shutdown.
 3. `finalize()` (from LiveKit's `on_session_end` hook, which runs after the session and its
    recorder are closed) stores the recording, writes the outcome and drains the writer.
 """
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import logging
@@ -20,10 +22,12 @@ from typing import Any
 
 from livekit import rtc
 from livekit.agents import (
+    DEFAULT_API_CONNECT_OPTIONS,
     Agent,
     AgentSession,
     AutoSubscribe,
     JobContext,
+    SessionConnectOptions,
     llm,
     room_io,
 )
@@ -94,8 +98,11 @@ class CallController:
         self._started_wall: float | None = None
         self._position = 0
         self._has_user_turn = False
+        self._caller_identity: str | None = None
         self._close_reason: CloseReason | None = None
         self._failed_before_start = False
+        # Set when the agent ends the call because the caller can no longer be heard.
+        self._stt_failure_task: asyncio.Task[None] | None = None
 
     # ------------------------------------------------------------------ start
 
@@ -130,6 +137,7 @@ class CallController:
         }
         room_name = self.ctx.room.name
         identity = participant.identity
+        self._caller_identity = identity
 
         async def write_start(repo: CallRepository) -> None:
             await repo.start_call(
@@ -149,6 +157,7 @@ class CallController:
             llm=pipeline.llm,
             tts=pipeline.tts,
             vad=self.ctx.proc.userdata["vad"],
+            **self._conn_options_kwargs(),
             **self._turn_handling_kwargs(),
         )
         self.session = session
@@ -175,6 +184,22 @@ class CallController:
             # Interruptible like any speech: if the caller talks first, the agent listens instead
             # of talking over them, and LiveKit resumes speech after false interruptions (noise).
             session.say(self.settings.agent_greeting)
+
+    def _conn_options_kwargs(self) -> dict[str, Any]:
+        s = self.settings
+        if s.stt_connect_timeout_seconds is None and s.stt_max_retries is None:
+            return {}
+        default = DEFAULT_API_CONNECT_OPTIONS
+        stt_conn_options = dataclasses.replace(
+            default,
+            timeout=(
+                s.stt_connect_timeout_seconds
+                if s.stt_connect_timeout_seconds is not None
+                else default.timeout
+            ),
+            max_retry=s.stt_max_retries if s.stt_max_retries is not None else default.max_retry,
+        )
+        return {"conn_options": SessionConnectOptions(stt_conn_options=stt_conn_options)}
 
     def _turn_handling_kwargs(self) -> dict[str, Any]:
         s = self.settings
@@ -297,6 +322,35 @@ class CallController:
         recoverable = bool(getattr(error, "recoverable", False))
         self._record_error(source, str(inner), recoverable=recoverable)
         logger.error("Pipeline error from %s (recoverable=%s): %s", source, recoverable, inner)
+        if source == "stt" and not recoverable:
+            self._end_call_unheard()
+
+    def _end_call_unheard(self) -> None:
+        """Every speech-to-text connection attempt failed, so the caller can't be heard.
+
+        LiveKit itself keeps the session open until several such failures in a row, which leaves
+        the caller in silence for minutes; end the call now instead.
+        """
+        session = self.session
+        if (
+            session is None
+            or self._stt_failure_task is not None
+            # The STT stream also fails for good once the caller has left; nothing to say then.
+            or self._caller_identity not in self.ctx.room.remote_participants
+        ):
+            return
+        logger.error("Speech recognition is unavailable; ending the call")
+        self._stt_failure_task = asyncio.create_task(self._say_and_end(session))
+
+    async def _say_and_end(self, session: AgentSession) -> None:
+        try:
+            if message := self.settings.agent_stt_failure_message:
+                # Not interruptible: the caller can't be understood, so there is nothing to answer.
+                await session.say(message, allow_interruptions=False)
+        except Exception:
+            logger.exception("Could not speak the speech-recognition failure message")
+        finally:
+            session.shutdown()
 
     def _on_close(self, event: CloseEvent) -> None:
         self._close_reason = event.reason
@@ -340,14 +394,15 @@ class CallController:
             await self.writer.aclose(self.settings.call_finalize_timeout_seconds)
             await self.db.dispose()
 
-    async def _build_outcome(self) -> CallOutcome:
-        if self._failed_before_start:
-            status, end_reason = CallStatus.FAILED, EndReason.ERROR
-        elif self._close_reason is not None:
-            status, end_reason = _CLOSE_REASON_OUTCOME[self._close_reason]
-        else:
-            status, end_reason = CallStatus.FAILED, EndReason.SYSTEM_SHUTDOWN
+    def _final_status(self) -> tuple[CallStatus, EndReason]:
+        if self._failed_before_start or self._stt_failure_task is not None:
+            return CallStatus.FAILED, EndReason.ERROR
+        if self._close_reason is not None:
+            return _CLOSE_REASON_OUTCOME[self._close_reason]
+        return CallStatus.FAILED, EndReason.SYSTEM_SHUTDOWN
 
+    async def _build_outcome(self) -> CallOutcome:
+        status, end_reason = self._final_status()
         duration_ms = (
             int((time.monotonic() - self._started_monotonic) * 1000)
             if self._started_monotonic is not None

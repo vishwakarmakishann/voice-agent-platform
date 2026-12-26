@@ -97,6 +97,9 @@ class Call(TimestampMixin, Base):
     end_reason: Mapped[EndReason | None] = mapped_column(str_enum(EndReason, "call_end_reason"))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set by LiveKit's room_finished webhook; the housekeeping sweep abandons calls the agent
+    # still has not finalized a grace period after this.
+    room_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     duration_ms: Mapped[int | None] = mapped_column(Integer)
 
     stt_provider: Mapped[str | None] = mapped_column(String(64))
