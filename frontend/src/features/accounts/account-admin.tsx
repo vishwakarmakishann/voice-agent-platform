@@ -72,7 +72,7 @@ function AccountDirectory() {
             <Spinner />
           </div>
         ) : (
-          <table className="w-full text-sm">
+          <table className="data-table w-full text-sm">
             <thead className="border-b border-line bg-subtle text-left text-xs text-ink-3">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Account</th>
@@ -100,8 +100,10 @@ function AccountDirectory() {
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-ink-2">{formatDateTime(account.last_login_at)}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 text-ink-2" data-label="Last sign-in">
+                      {formatDateTime(account.last_login_at)}
+                    </td>
+                    <td className="px-4 py-3" data-label="Status">
                       <Badge tone={account.is_active ? "good" : "neutral"}>
                         {account.is_active ? "Active" : "Disabled"}
                       </Badge>

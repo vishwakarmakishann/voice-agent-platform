@@ -24,7 +24,7 @@ export function Button({
     <button
       type="button"
       className={cx(
-        "inline-flex items-center justify-center gap-2 rounded-control px-3.5 py-2 text-sm font-medium",
+        "inline-flex items-center justify-center gap-2 rounded-control px-3.5 py-2 text-sm font-medium whitespace-nowrap",
         "transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         "disabled:cursor-not-allowed",
         buttonStyles[variant],
@@ -147,16 +147,19 @@ export function PageHeader({
   description?: ReactNode;
   actions?: ReactNode;
 }) {
+  // Phones show the page title in the top bar: the heading stays for screen readers only.
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div>
+    <header className="mb-4 flex items-start justify-between gap-3 lg:mb-6 lg:flex-wrap lg:items-end lg:gap-4">
+      <div className="min-w-0">
         {eyebrow && (
-          <p className="mb-1 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">{eyebrow}</p>
+          <p className="mb-1 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase max-lg:hidden">
+            {eyebrow}
+          </p>
         )}
-        <h1 className="text-[26px] leading-tight font-semibold tracking-tight text-ink">{title}</h1>
-        {description && <p className="mt-1 text-sm text-ink-3">{description}</p>}
+        <h1 className="text-[26px] leading-tight font-semibold tracking-tight text-ink max-lg:sr-only">{title}</h1>
+        {description && <p className="text-sm text-ink-3 lg:mt-1">{description}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }
