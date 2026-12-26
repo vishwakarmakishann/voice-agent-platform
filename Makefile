@@ -59,8 +59,8 @@ lint: ## Lint and type-check everything
 format: ## Auto-format the backend
 	cd backend && uv run ruff format . && uv run ruff check --fix .
 
-demo-inventory: ## Demo database tool: random stock in its own database plus a tool: make demo-inventory ORG=default
-	$(UV) voice-platform demo-inventory --org $(ORG)
+demo-inventory: ## Demo store, its tools and an inventory agent: make demo-inventory ORG=default [MODELS_FROM="Default agent"]
+	$(UV) voice-platform demo-inventory --org $(ORG) $(if $(MODELS_FROM),--models-from "$(MODELS_FROM)")
 
 secret-key: ## Print a new key for SECRET_ENCRYPTION_KEY
 	$(UV) voice-platform secret-key

@@ -1,8 +1,11 @@
-"""Demo data for trying database tools: a separate `demo_inventory` database with randomly
-generated stock, a login that can only read it, and a `check_inventory` tool in an organization.
+"""Demo store for trying database tools: a separate `demo_inventory` database with randomly
+generated stock and past orders, a login limited to what the agent needs, six tools (check stock,
+place, look up, list and cancel orders, restock notices) and an "Inventory agent" that uses them.
 
-Never part of the platform's own database: a tool reads a customer's database, so the demo keeps
-the same separation. Re-running regenerates the stock and rotates the login's password.
+Never part of the platform's own database: a tool works on a customer's database, so the demo
+keeps the same separation. The store's rules are database functions (inventory.sql). Re-running
+rebuilds the store database and rotates the agent's database password; an existing agent is left
+as is.
 Needs a database login that may create databases and roles (the local and Docker setups have one).
 """
 
@@ -13,25 +16,32 @@ import re
 import secrets
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from importlib.resources import files
+from typing import Any
 
 import asyncpg
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from voice_platform.agent_definitions.definition import AgentDefinition
+from voice_platform.agent_definitions.repository import AgentRepository
 from voice_platform.config import CommonSettings
 from voice_platform.db.engine import Database
-from voice_platform.db.models import Organization, OrganizationMember, Tool
+from voice_platform.db.models import Agent, AgentVersion, Organization, OrganizationMember, Tool
 from voice_platform.enums import MemberRole
-from voice_platform.tools.repository import ToolRepository
+from voice_platform.tools.repository import ToolRepository, current_tools
 from voice_platform.tools.secrets import SecretBox
 from voice_platform.tools.spec import DatabaseToolSpec, ToolSecret, parse_spec
 
 DATABASE = "demo_inventory"
-READER = "demo_inventory_reader"
-TOOL_NAME = "check_inventory"
+OWNER_ROLE = "demo_inventory_owner"  # owns the store; its functions run with its rights
+AGENT_ROLE = "demo_inventory_agent"  # the tools' login: read stock, call the functions
+AGENT_NAME = "Inventory agent"
 
-# Word lists the random products are built from (demo data only).
+# Word lists the random store is built from (demo data only).
 _CATEGORIES = {
     "Lighting": ["Desk lamp", "Floor lamp", "LED strip", "Pendant light", "Night light"],
     "Furniture": ["Office chair", "Standing desk", "Bookshelf", "Filing cabinet", "Stool"],
@@ -40,6 +50,50 @@ _CATEGORIES = {
     "Stationery": ["Notebook", "Gel pen set", "Stapler", "Desk organizer", "Whiteboard"],
 }
 _VARIANTS = ["Black", "White", "Grey", "Blue", "Oak", "Walnut", "Mini", "Pro", "XL"]
+_FIRST_NAMES = ["Asha", "Ben", "Chloe", "Dev", "Elena", "Farid", "Grace", "Hiro", "Isla", "Jon"]
+_LAST_NAMES = ["Patel", "Okafor", "Silva", "Novak", "Kim", "Haddad", "Meyer", "Rossi", "Lund"]
+_PAST_STATUSES = ["placed", "shipped", "delivered", "cancelled"]
+
+_PROMPT = """\
+You are the phone assistant of a store's stock and ordering line. You help callers find out \
+what is in stock, place orders, check or cancel their orders, and ask to be told when something \
+is back in stock.
+
+How to talk:
+- You are speaking, not writing: short, natural sentences, one question at a time, no lists or \
+formatting.
+- Say prices as plain numbers, for example "forty-nine ninety-nine". Read order numbers and SKUs \
+in small groups.
+
+Facts come only from your tools:
+- Never guess or invent products, stock levels, prices or orders. If a tool finds nothing, say so \
+and offer to search another way.
+- When several products match, name the two or three closest and ask which one.
+- If a tool reports a problem, explain it in plain words and offer what can be done instead. Do \
+not repeat the same failing request.
+
+Placing an order:
+1. Find the exact product with check_inventory and make sure there is enough in stock.
+2. Ask for the caller's name and phone number, once per call.
+3. Say back the product, quantity and total, and wait for a clear yes before calling place_order.
+4. For more products in the same call, pass the order number from the first place_order, so \
+they join the same order.
+5. Finish with the order number and the order total.
+
+Existing orders:
+- Ask for the order number and the phone number used for it. Never share an order without both.
+- If the caller does not know the order number, use find_customer_orders with their phone number.
+- Only orders that have not shipped can be cancelled. Say which order and its total, and wait \
+for a clear yes before calling cancel_order.
+
+Out of stock: offer similar products that are in stock, or offer request_restock_notice.
+
+When the caller has everything they need, end the call with end_call.
+"""
+_GREETING = (
+    "Hi, thanks for calling. I can check stock, place an order or help with an order."
+    " What can I do for you?"
+)
 
 
 class DemoError(Exception):
@@ -47,9 +101,21 @@ class DemoError(Exception):
 
 
 @dataclass(frozen=True)
+class SampleOrder:
+    order_number: int
+    customer_name: str
+    customer_phone: str
+    status: str
+
+
+@dataclass(frozen=True)
 class DemoResult:
     products: int
-    tool_created: bool
+    samples: list[SampleOrder]
+    tools_created: int
+    tools_updated: int
+    agent_created: bool
+    models_from: str
 
 
 Product = tuple[str, str, str, int, int, Decimal, str]
@@ -77,18 +143,59 @@ def _products(rng: random.Random) -> list[Product]:
     return rows
 
 
-async def _prepare_database(settings: CommonSettings, password: str) -> tuple[int, str]:
-    """Create (or refresh) the demo database, its stock and the read-only login. Returns the
-    number of products and the TLS mode the server supports."""
-    url = make_url(settings.sqlalchemy_url)
-    login = {
-        "host": url.host,
-        "port": url.port,
-        "user": url.username,
-        "password": url.password,
+async def _past_orders(
+    db: asyncpg.Connection, rng: random.Random, products: list[Product]
+) -> list[SampleOrder]:
+    """Orders from the last month by a few random customers, so lookups have something to find."""
+    customers = {
+        "".join(str(rng.randint(0, 9)) for _ in range(10)): (
+            f"{rng.choice(_FIRST_NAMES)} {rng.choice(_LAST_NAMES)}"
+        )
+        for _ in range(rng.randint(4, 6))
     }
+    samples: list[SampleOrder] = []
+    now = datetime.now(UTC)
+    for phone, name in customers.items():
+        for _ in range(rng.randint(1, 3)):
+            status = rng.choice(_PAST_STATUSES)
+            placed = now - timedelta(days=rng.randint(1, 30), minutes=rng.randint(0, 1439))
+            order_number = await db.fetchval(
+                "INSERT INTO orders (customer_name, customer_phone, status, created_at,"
+                " updated_at) VALUES ($1, $2, $3, $4, $4) RETURNING order_number",
+                name,
+                phone,
+                status,
+                placed,
+            )
+            for product in rng.sample(products, rng.randint(1, 3)):
+                await db.execute(
+                    "INSERT INTO order_items (order_number, sku, quantity, unit_price)"
+                    " VALUES ($1, $2, $3, $4)",
+                    order_number,
+                    product[0],
+                    rng.randint(1, 4),
+                    product[5],
+                )
+            samples.append(SampleOrder(order_number, name, phone, status))
+    return samples
+
+
+def _admin_login(settings: CommonSettings) -> dict[str, Any]:
+    url = make_url(settings.sqlalchemy_url)
+    return {"host": url.host, "port": url.port, "user": url.username, "password": url.password}
+
+
+async def _prepare_database(
+    settings: CommonSettings, password: str
+) -> tuple[int, list[SampleOrder], str]:
+    """Create (or rebuild) the demo store and the agent's login. Returns the number of products,
+    the past orders and the TLS mode the server supports."""
+    login = _admin_login(settings)
+    # Role names and passwords cannot be bound parameters; both are generated here.
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", password):
+        raise DemoError("Generated password has unexpected characters")
     try:
-        admin = await asyncpg.connect(**login, database=url.database)
+        admin = await asyncpg.connect(**login, database=make_url(settings.sqlalchemy_url).database)
     except (OSError, asyncpg.PostgresError) as exc:
         raise DemoError(f"Cannot connect to the platform database: {exc}") from exc
     try:
@@ -98,88 +205,246 @@ async def _prepare_database(settings: CommonSettings, password: str) -> tuple[in
         ):
             raise DemoError("DATABASE_URL's login may not create databases and roles")
         ssl = "require" if await admin.fetchval("SHOW ssl") == "on" else "disable"
-        if not await admin.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", DATABASE):
-            await admin.execute(f'CREATE DATABASE "{DATABASE}"')
-        # Role names and passwords cannot be bound parameters; both are generated here.
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", password):
-            raise DemoError("Generated password has unexpected characters")
-        exists = await admin.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", READER)
-        verb = "ALTER" if exists else "CREATE"
-        await admin.execute(f"{verb} ROLE {READER} LOGIN PASSWORD '{password}'")
+        roles = ((OWNER_ROLE, "NOLOGIN"), (AGENT_ROLE, f"LOGIN PASSWORD '{password}'"))
+        for role, options in roles:
+            exists = await admin.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", role)
+            await admin.execute(f"{'ALTER' if exists else 'CREATE'} ROLE {role} {options}")
+        await admin.execute(f"GRANT {OWNER_ROLE} TO current_user")
+        # Rebuilt from scratch every time (open connections to it, e.g. from a call, are closed).
+        await admin.execute(f'DROP DATABASE IF EXISTS "{DATABASE}" WITH (FORCE)')
+        await admin.execute(f'CREATE DATABASE "{DATABASE}" OWNER {OWNER_ROLE}')
         await admin.execute(f'REVOKE CONNECT ON DATABASE "{DATABASE}" FROM PUBLIC')
-        await admin.execute(f'GRANT CONNECT ON DATABASE "{DATABASE}" TO {READER}')
+        await admin.execute(f'GRANT CONNECT ON DATABASE "{DATABASE}" TO {AGENT_ROLE}')
     finally:
         await admin.close()
 
-    rows = _products(random.SystemRandom())
-    demo = await asyncpg.connect(**login, database=DATABASE)
+    rng = random.SystemRandom()
+    products = _products(rng)
+    store = await asyncpg.connect(**login, database=DATABASE)
     try:
-        async with demo.transaction():
-            await demo.execute("DROP TABLE IF EXISTS inventory")
-            await demo.execute(
-                """
-                CREATE TABLE inventory (
-                    sku text PRIMARY KEY,
-                    name text NOT NULL,
-                    category text NOT NULL,
-                    quantity integer NOT NULL CHECK (quantity >= 0),
-                    reorder_level integer NOT NULL,
-                    unit_price numeric(10, 2) NOT NULL,
-                    warehouse text NOT NULL,
-                    updated_at timestamptz NOT NULL DEFAULT now()
-                )
-                """
-            )
-            await demo.executemany(
+        async with store.transaction():
+            await store.execute(f"SET LOCAL ROLE {OWNER_ROLE}")  # the owner owns everything
+            await store.execute(files("voice_platform.demo").joinpath("inventory.sql").read_text())
+            await store.executemany(
                 "INSERT INTO inventory (sku, name, category, quantity, reorder_level, unit_price,"
                 " warehouse) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-                rows,
+                products,
             )
-            await demo.execute(f"GRANT USAGE ON SCHEMA public TO {READER}")
-            await demo.execute(f"GRANT SELECT ON inventory TO {READER}")
+            samples = await _past_orders(store, rng, products)
+            await store.execute(f"GRANT USAGE ON SCHEMA public TO {AGENT_ROLE}")
+            await store.execute(f"GRANT SELECT ON inventory TO {AGENT_ROLE}")
+            await store.execute(f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO {AGENT_ROLE}")
     finally:
-        await demo.close()
-    return len(rows), ssl
+        await store.close()
+    return len(products), samples, ssl
 
 
-def _tool_spec(settings: CommonSettings, ssl: str) -> DatabaseToolSpec:
+def _parameter(name: str, description: str, kind: str = "string", **extra: Any) -> dict[str, Any]:
+    return {"name": name, "type": kind, "description": description, **extra}
+
+
+_PHONE = _parameter("customer_phone", "The phone number the caller gives, digits as spoken")
+_NAME = _parameter("customer_name", "The caller's name")
+_SKU = _parameter("sku", "The product's SKU, from check_inventory")
+_ORDER = _parameter("order_number", "The order number", "integer")
+
+
+def _tool_specs(settings: CommonSettings, ssl: str) -> dict[str, DatabaseToolSpec]:
     url = make_url(settings.sqlalchemy_url)
-    return DatabaseToolSpec.model_validate(
-        {
-            "kind": "database",
-            "description": (
-                "Look up products in stock: quantity, price, warehouse and whether stock is low."
-                " Use when the caller asks whether something is available or how many are left."
-            ),
-            "parameters": [
+    connection = {
+        "host": url.host,
+        "port": url.port or 5432,
+        "database": DATABASE,
+        "username": AGENT_ROLE,
+        "ssl": ssl,
+    }
+
+    def spec(
+        access: str,
+        description: str,
+        parameters: list[dict[str, Any]],
+        query: str,
+        filler: str | None = None,
+        max_rows: int = 10,
+    ) -> DatabaseToolSpec:
+        return DatabaseToolSpec.model_validate(
+            {
+                "kind": "database",
+                "access": access,
+                "description": description,
+                "parameters": parameters,
+                "connection": connection,
+                "query": query,
+                "max_rows": max_rows,
+                "filler_message": filler,
+            }
+        )
+
+    return {
+        "check_inventory": spec(
+            "read",
+            "Look up products in stock by name, category or SKU: quantity, price, warehouse and"
+            " whether stock is low. Use before placing an order and whenever the caller asks"
+            " what is available.",
+            [_parameter("product", "The product name, category or SKU the caller asked about")],
+            "SELECT sku, name, category, quantity, unit_price, warehouse,\n"
+            "       quantity <= reorder_level AS low_stock\n"
+            "FROM inventory\n"
+            "WHERE name ILIKE '%' || {product} || '%'\n"
+            "   OR category ILIKE '%' || {product} || '%'\n"
+            "   OR sku = upper({product})\n"
+            "ORDER BY name",
+            "Let me check our stock.",
+        ),
+        "place_order": spec(
+            "write",
+            "Place an order for one product, or add a product to an order placed earlier in this"
+            " call by passing its order number. Only after the caller has confirmed the product,"
+            " quantity and total. Returns the order number and the order total.",
+            [
+                _NAME,
+                _PHONE,
+                _SKU,
+                _parameter("quantity", "How many", "integer"),
                 {
-                    "name": "product",
-                    "description": "The product name, category or SKU the caller asked about",
-                }
+                    **_ORDER,
+                    "description": "An order placed earlier in this call, to add to it",
+                    "required": False,
+                },
             ],
-            "connection": {
-                "host": url.host,
-                "port": url.port or 5432,
-                "database": DATABASE,
-                "username": READER,
-                "ssl": ssl,
-            },
-            "query": (
-                "SELECT sku, name, category, quantity, unit_price, warehouse,\n"
-                "       quantity <= reorder_level AS low_stock\n"
-                "FROM inventory\n"
-                "WHERE name ILIKE '%' || {product} || '%'\n"
-                "   OR category ILIKE '%' || {product} || '%'\n"
-                "   OR sku = upper({product})\n"
-                "ORDER BY name"
-            ),
-            "max_rows": 10,
-            "filler_message": "Let me check our stock.",
+            "SELECT * FROM place_order({customer_name}, {customer_phone}, {sku}, {quantity},"
+            " {order_number})",
+            "One moment, I'm placing that.",
+        ),
+        "get_order": spec(
+            "read",
+            "Show an order's status, products and total. Needs the order number and the phone"
+            " number it was placed with.",
+            [_ORDER, _PHONE],
+            "SELECT * FROM order_details({order_number}, {customer_phone})",
+            "Let me look that up.",
+            max_rows=20,
+        ),
+        "find_customer_orders": spec(
+            "read",
+            "List a caller's recent orders by the phone number they ordered with, when they do"
+            " not know the order number.",
+            [_PHONE],
+            "SELECT * FROM customer_orders({customer_phone})",
+            "Let me find your orders.",
+        ),
+        "cancel_order": spec(
+            "write",
+            "Cancel an order that has not shipped yet; its products go back into stock. Only"
+            " after the caller has confirmed which order to cancel.",
+            [_ORDER, _PHONE],
+            "SELECT * FROM cancel_order({order_number}, {customer_phone})",
+            "One moment.",
+        ),
+        "request_restock_notice": spec(
+            "write",
+            "Record that the caller wants to be told when a product is back in stock.",
+            [_NAME, _PHONE, _SKU],
+            "SELECT * FROM request_restock({customer_name}, {customer_phone}, {sku})",
+        ),
+    }
+
+
+async def _save_tools(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    owner: uuid.UUID,
+    specs: dict[str, DatabaseToolSpec],
+    ciphertext: str,
+) -> tuple[list[uuid.UUID], int, int]:
+    repo = ToolRepository(session, organization_id)
+    ids: list[uuid.UUID] = []
+    created = updated = 0
+    for name, spec in specs.items():
+        existing = await session.scalar(
+            select(Tool).where(
+                Tool.organization_id == organization_id,
+                Tool.name == name,
+                Tool.archived_at.is_(None),
+            )
+        )
+        if existing is None:
+            tool = await repo.create(name, spec, ciphertext, owner)
+            created += 1
+        elif parse_spec(existing.spec).kind != "database":
+            raise DemoError(f"The organization already has another tool named {name}")
+        else:
+            tool = existing
+            await repo.update(tool, name=None, spec=spec)
+            await repo.set_secret(tool, ciphertext)
+            updated += 1
+        ids.append(tool.id)
+    return ids, created, updated
+
+
+async def _model_source(
+    session: AsyncSession, organization_id: uuid.UUID, name: str | None
+) -> tuple[str, AgentDefinition]:
+    """The agent whose models (and voice and turn settings) the demo agent copies: `name`, or
+    the organization's most recently published agent."""
+    statement = (
+        select(Agent.name, AgentVersion.definition)
+        .join(AgentVersion, AgentVersion.id == Agent.published_version_id)
+        .where(
+            Agent.organization_id == organization_id,
+            Agent.archived_at.is_(None),
+            Agent.name != AGENT_NAME,
+        )
+        .order_by(AgentVersion.published_at.desc())
+        .limit(1)
+    )
+    if name is not None:
+        statement = statement.where(Agent.name == name)
+    row = (await session.execute(statement)).first()
+    if row is None:
+        wanted = f"a published agent named {name!r}" if name else "a published agent"
+        raise DemoError(f"The organization needs {wanted} to copy models from")
+    return row[0], AgentDefinition.model_validate(row[1])
+
+
+async def _create_agent(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    owner: uuid.UUID,
+    source: AgentDefinition,
+    tool_ids: list[uuid.UUID],
+) -> bool:
+    repo = AgentRepository(session, organization_id)
+    if any(agent.name == AGENT_NAME for agent in await repo.list_agents(include_archived=True)):
+        return False  # possibly changed by someone since: left as it is
+    definition = AgentDefinition.model_validate(
+        {
+            **source.model_dump(mode="json"),
+            "prompt": _PROMPT,
+            "greeting": _GREETING,
+            "tools": ["end_call", *(["current_time"] if source.timezone else [])],
+            "custom_tools": [str(tool_id) for tool_id in tool_ids],
         }
     )
+    agent = await repo.create(AGENT_NAME, definition, owner)
+    draft = await repo.draft(agent)
+    if draft is None:
+        raise RuntimeError("A new agent always has a draft")
+    tools = await current_tools(session, organization_id, definition)
+    await repo.publish(
+        agent,
+        expected_revision=draft.revision,
+        notes="Created by demo-inventory",
+        user_id=owner,
+        tool_snapshots=tools.custom_json(),
+        builtin_tool_settings=tools.builtins_json(),
+    )
+    return True
 
 
-async def set_up(settings: CommonSettings, organization_slug: str) -> DemoResult:
+async def set_up(
+    settings: CommonSettings, organization_slug: str, models_from: str | None = None
+) -> DemoResult:
     box = SecretBox(settings.secret_encryption_key)
     if not box.available:
         raise DemoError("SECRET_ENCRYPTION_KEY is not set (make secret-key prints one)")
@@ -191,10 +456,11 @@ async def set_up(settings: CommonSettings, organization_slug: str) -> DemoResult
             )
             if organization is None:
                 raise DemoError(f"No organization with the short name {organization_slug!r}")
+            organization_id: uuid.UUID = organization.id
             owner = await session.scalar(
                 select(OrganizationMember.user_id)
                 .where(
-                    OrganizationMember.organization_id == organization.id,
+                    OrganizationMember.organization_id == organization_id,
                     OrganizationMember.role == MemberRole.OWNER,
                 )
                 .order_by(OrganizationMember.created_at)
@@ -202,29 +468,24 @@ async def set_up(settings: CommonSettings, organization_slug: str) -> DemoResult
             )
             if owner is None:
                 raise DemoError(f"Organization {organization_slug!r} has no owner yet")
-            organization_id: uuid.UUID = organization.id
+            source_name, source = await _model_source(session, organization_id, models_from)
 
         password = secrets.token_urlsafe(24)
-        products, ssl = await _prepare_database(settings, password)
-        spec = _tool_spec(settings, ssl)
+        products, samples, ssl = await _prepare_database(settings, password)
         ciphertext = box.encrypt(ToolSecret(password=password))
 
         async with db.session() as session:
-            repo = ToolRepository(session, organization_id)
-            existing = await session.scalar(
-                select(Tool).where(
-                    Tool.organization_id == organization_id,
-                    Tool.name == TOOL_NAME,
-                    Tool.archived_at.is_(None),
-                )
+            tool_ids, created, updated = await _save_tools(
+                session, organization_id, owner, _tool_specs(settings, ssl), ciphertext
             )
-            if existing is None:
-                await repo.create(TOOL_NAME, spec, ciphertext, owner)
-            elif parse_spec(existing.spec).kind != "database":
-                raise DemoError(f"The organization already has another tool named {TOOL_NAME}")
-            else:
-                await repo.update(existing, name=None, spec=spec)
-                await repo.set_secret(existing, ciphertext)
+            agent_created = await _create_agent(session, organization_id, owner, source, tool_ids)
     finally:
         await db.dispose()
-    return DemoResult(products=products, tool_created=existing is None)
+    return DemoResult(
+        products=products,
+        samples=samples,
+        tools_created=created,
+        tools_updated=updated,
+        agent_created=agent_created,
+        models_from=source_name,
+    )

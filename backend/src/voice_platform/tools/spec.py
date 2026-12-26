@@ -195,7 +195,8 @@ _AUTH_SECRET_FIELDS: dict[AuthType, frozenset[str]] = {
 # -- database tools ----------------------------------------------------------------
 
 _HOST = re.compile(r"^[A-Za-z0-9.\-:\[\]]+$")
-_STATEMENT_START = re.compile(r"^\s*(select|with|values|table)\b", re.IGNORECASE)
+_READ_START = re.compile(r"^\s*(select|with|values|table)\b", re.IGNORECASE)
+_WRITE_START = re.compile(r"^\s*(select|with|insert|update|delete)\b", re.IGNORECASE)
 
 
 class DatabaseConnection(_Strict):
@@ -282,11 +283,14 @@ def _scan_sql(query: str, parameters: set[str]) -> _SqlScan:
 
 
 class DatabaseToolSpec(_ToolSpecBase):
-    """A read-only query the tool's owner writes; the model only supplies the {parameters},
-    which are sent to the database as bound values, never as SQL."""
+    """A statement the tool's owner writes; the model only supplies the {parameters}, which are
+    sent to the database as bound values, never as SQL."""
 
     kind: Literal["database"]
     engine: Literal["postgresql"] = "postgresql"
+    # read: the statement runs in a read-only transaction. write: it may change data, e.g. call
+    # a database function that places an order; give such tools a login limited to that.
+    access: Literal["read", "write"] = "read"
     connection: DatabaseConnection
     # e.g. SELECT name, quantity FROM inventory WHERE name ILIKE '%' || {product} || '%'
     query: str = Field(min_length=1, max_length=10_000)
@@ -297,8 +301,13 @@ class DatabaseToolSpec(_ToolSpecBase):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
-        if not _STATEMENT_START.match(self.query):
-            raise ValueError("The query must be a SELECT (or WITH ... SELECT) statement")
+        if self.access == "read" and not _READ_START.match(self.query):
+            raise ValueError(
+                "A read-only tool runs a SELECT (or WITH ... SELECT): allow it to change data to"
+                " use INSERT, UPDATE or DELETE"
+            )
+        if self.access == "write" and not _WRITE_START.match(self.query):
+            raise ValueError("Use one SELECT, WITH, INSERT, UPDATE or DELETE statement")
         names = {p.name for p in self.parameters}
         scan = _scan_sql(self.query, names)
         if unused := sorted(names - set(scan.order)):

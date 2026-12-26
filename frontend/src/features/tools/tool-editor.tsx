@@ -10,7 +10,7 @@ import { api, type Tool, type ToolParameter, type ToolTestResult, unwrap } from 
 import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
-import { secretFields, secretToSend, type ToolDraft } from "./tool-draft";
+import { changesData, secretFields, secretToSend, type ToolDraft } from "./tool-draft";
 import { ToolForm } from "./tool-form";
 
 function asError(err: unknown, fallback: string): Error {
@@ -95,6 +95,7 @@ function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
           <h1 className="font-mono text-[26px] leading-tight font-semibold tracking-tight text-ink">{tool.name}</h1>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-3">
             Revision {tool.revision} · changed {formatDateTime(tool.updated_at)}
+            {changesData(tool.spec) && <Badge tone="warn">Changes data</Badge>}
             {tool.archived && <Badge>Archived</Badge>}
           </p>
         </div>
@@ -155,6 +156,8 @@ function TestPanel({ tool, unsaved }: { tool: Tool; unsaved: boolean }) {
   const [error, setError] = useState<Error>();
   const [running, setRunning] = useState(false);
   const missingSecret = secretFields(tool.spec).length > 0 && !tool.has_secret;
+  const writes = changesData(tool.spec);
+  const [acknowledged, setAcknowledged] = useState(false);
 
   async function test() {
     setRunning(true);
@@ -235,7 +238,22 @@ function TestPanel({ tool, unsaved }: { tool: Tool; unsaved: boolean }) {
           </div>
         ))}
         {missingSecret && <p className="text-sm text-warn">Add the credentials and save before testing.</p>}
-        <Button variant="secondary" disabled={running || missingSecret} onClick={() => void test()}>
+        {writes && (
+          <label className="flex items-start gap-2 text-sm text-warn">
+            <input
+              type="checkbox"
+              checked={acknowledged}
+              onChange={(e) => setAcknowledged(e.target.checked)}
+              className="mt-0.5 size-4"
+            />
+            This tool changes data: running the test changes the real database.
+          </label>
+        )}
+        <Button
+          variant="secondary"
+          disabled={running || missingSecret || (writes && !acknowledged)}
+          onClick={() => void test()}
+        >
           {running ? "Running…" : "Run test"}
         </Button>
         {error && <ErrorNotice error={error} onDismiss={() => setError(undefined)} />}

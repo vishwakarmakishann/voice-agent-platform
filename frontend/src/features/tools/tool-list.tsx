@@ -11,6 +11,7 @@ import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
 import { BuiltinTools } from "./builtin-tools";
+import { changesData } from "./tool-draft";
 
 export function ToolList() {
   const { canManage } = useAuth();
@@ -73,9 +74,10 @@ export function ToolList() {
                       {tool.name}
                     </Link>
                     <p className="mt-0.5 line-clamp-1 text-xs text-ink-3">{tool.spec.description}</p>
-                    {tool.archived && (
-                      <div className="mt-1">
-                        <Badge>Archived</Badge>
+                    {(tool.archived || changesData(tool.spec)) && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {changesData(tool.spec) && <Badge tone="warn">Changes data</Badge>}
+                        {tool.archived && <Badge>Archived</Badge>}
                       </div>
                     )}
                   </td>

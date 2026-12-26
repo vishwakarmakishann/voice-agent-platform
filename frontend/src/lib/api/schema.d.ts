@@ -1087,10 +1087,16 @@ export interface components {
         };
         /**
          * DatabaseToolSpec
-         * @description A read-only query the tool's owner writes; the model only supplies the {parameters},
-         *     which are sent to the database as bound values, never as SQL.
+         * @description A statement the tool's owner writes; the model only supplies the {parameters}, which are
+         *     sent to the database as bound values, never as SQL.
          */
         DatabaseToolSpec: {
+            /**
+             * Access
+             * @default read
+             * @enum {string}
+             */
+            access: "read" | "write";
             connection: components["schemas"]["DatabaseConnection"];
             /** Description */
             description: string;

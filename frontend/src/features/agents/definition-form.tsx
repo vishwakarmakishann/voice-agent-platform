@@ -368,6 +368,7 @@ function AgentTools({
               <Link href={`/tools/${tool.id}`} className="font-mono font-medium text-ink hover:text-accent">
                 {tool.name}
               </Link>
+              {tool.spec.kind === "database" && tool.spec.access === "write" && <Badge tone="warn">Changes data</Badge>}
               {tool.archived && <Badge tone="bad">Archived: remove it</Badge>}
               {outdated.includes(tool.id) && !tool.archived && <Badge tone="warn">Changed since publish</Badge>}
             </span>

@@ -197,7 +197,7 @@ async def test_tool(
         max_response_bytes=settings.tool_response_max_bytes,
     )
     try:
-        result = await runtime.run(str(tool.id), spec, secret, body.arguments)
+        result = await runtime.run(spec, secret, body.arguments)
     finally:
         await runtime.aclose()
     return ToolTestOut(

@@ -245,16 +245,26 @@ def _cmd_openapi(args: argparse.Namespace) -> None:
 
 def _cmd_demo_inventory(args: argparse.Namespace) -> None:
     from voice_platform.config import get_common_settings
-    from voice_platform.demo.inventory import DATABASE, TOOL_NAME, DemoError, set_up
+    from voice_platform.demo.inventory import AGENT_NAME, DATABASE, DemoError, set_up
 
     settings = get_common_settings()
     try:
-        result = asyncio.run(set_up(settings, args.org))
+        result = asyncio.run(set_up(settings, args.org, args.models_from))
     except DemoError as exc:
         sys.exit(str(exc))
-    action = "Created" if result.tool_created else "Updated"
-    print(f"Database {DATABASE!r}: {result.products} random products, read-only login refreshed")
-    print(f"{action} the tool {TOOL_NAME!r} in {args.org}: turn it on for an agent and publish")
+    print(f"Database {DATABASE!r} rebuilt: {result.products} random products,")
+    print(f"  {len(result.samples)} past orders; the agent's database password was rotated.")
+    print(f"Tools: {result.tools_created} created, {result.tools_updated} updated.")
+    if result.agent_created:
+        print(f"Agent {AGENT_NAME!r} created and published (models from {result.models_from!r}).")
+    else:
+        print(f"Agent {AGENT_NAME!r} already exists: left unchanged.")
+    print("Some customers to try (phone, order, status):")
+    for sample in result.samples[:6]:
+        print(
+            f"  {sample.customer_name}: {sample.customer_phone}, order {sample.order_number},"
+            f" {sample.status}"
+        )
     if not settings.tools_allow_private_networks:
         print("Note: the database is on a private address; set TOOLS_ALLOW_PRIVATE_NETWORKS=true")
 
@@ -312,9 +322,13 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser(
         "demo-inventory",
-        help="Create a demo inventory database and a check_inventory tool in an organization",
+        help="Create a demo store database, its tools and an inventory agent in an organization",
     )
     p.add_argument("--org", required=True, help="Short name of the organization")
+    p.add_argument(
+        "--models-from",
+        help="Agent to copy models and voice from (default: the newest published agent)",
+    )
     p.set_defaults(func=_cmd_demo_inventory)
 
     p = sub.add_parser("secret-key", help="Print a new key for SECRET_ENCRYPTION_KEY")
