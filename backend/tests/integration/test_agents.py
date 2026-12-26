@@ -8,10 +8,12 @@ import uuid
 from typing import Any
 
 import httpx
+from fastapi import FastAPI
 
 from tests.conftest import ADMIN_PASSWORD, OTHER_PASSWORD, VIEWER_PASSWORD, AgentRef, login
 from tests.factories import agent_definition
 from voice_platform.db.models import User
+from voice_platform.providers.catalog import ModelCatalog
 
 
 def _definition(**overrides: Any) -> dict[str, Any]:
@@ -178,3 +180,38 @@ async def test_unknown_agent_or_missing_draft(
         "/api/calls", json={"agent_id": str(agents["acme"].id), "draft": True}
     )
     assert no_draft.status_code == 409
+
+
+async def test_model_lists_come_from_the_provider(
+    api_app: FastAPI, app_client: httpx.AsyncClient, users: dict[str, User]
+) -> None:
+    payload = {
+        "data": [
+            {
+                "id": "m-text",
+                "active": True,
+                "input_modalities": ["text"],
+                "output_modalities": ["text"],
+            },
+            {
+                "id": "m-audio",
+                "active": True,
+                "input_modalities": ["audio"],
+                "output_modalities": ["transcription"],
+            },
+        ]
+    }
+    responses = iter([httpx.Response(200, json=payload), httpx.Response(503)])
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: next(responses)))
+    api_app.state.model_catalog = ModelCatalog(client, keys=lambda p: "key", ttl_seconds=0)
+
+    await login(app_client, "viewer@example.com", VIEWER_PASSWORD)
+    listed = await app_client.get("/api/providers/llm/groq/models")
+    assert listed.status_code == 200
+    assert [m["id"] for m in listed.json()["models"]] == ["m-text"]
+    failed = await app_client.get("/api/providers/llm/groq/models")  # the provider is down
+    assert failed.status_code == 502 and "groq" in failed.json()["detail"]
+    # Providers without a key, and kinds a provider does not offer, do not exist.
+    assert (await app_client.get("/api/providers/llm/google/models")).status_code == 404
+    assert (await app_client.get("/api/providers/stt/groq/models")).status_code == 404
+    await client.aclose()

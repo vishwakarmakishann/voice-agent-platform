@@ -162,6 +162,9 @@ class ApiSettings(_SettingsWithProviderKeys):
     # Trust the first X-Forwarded-For hop for client IPs (only when the API is reachable solely
     # through the web proxy, as in both supported deployments).
     trust_forwarded_for: bool = False
+    # Model lists shown in the agent editor are fetched live from the providers and cached.
+    model_catalog_ttl_seconds: int = Field(default=900, ge=0)
+    model_catalog_timeout_seconds: float = Field(default=10, gt=0)
 
     _split_origins = field_validator("web_origins", mode="before")(_split_csv)
 

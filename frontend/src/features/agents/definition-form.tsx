@@ -5,6 +5,9 @@ import type { ReactNode } from "react";
 
 import { Button, cx, inputClass } from "@/components/ui";
 import type { AgentDefinition, LlmSpec, Providers } from "@/lib/api/client";
+import type { AsyncState } from "@/lib/use-async";
+
+import { LanguagePicker, type ModelList, ModelPicker, useModelList } from "./model-picker";
 
 type Turn = AgentDefinition["turn_handling"];
 const MAX_MODELS = 5;
@@ -56,22 +59,26 @@ function ProviderOptions({ available, current }: { available: string[]; current:
   );
 }
 
-function ModelRow({
-  index,
-  spec,
-  providers,
-  readOnly,
-  onChange,
-  onRemove,
-}: {
+type ModelRowProps = {
   index: number;
   spec: LlmSpec;
   providers: string[];
   readOnly: boolean;
   onChange: (next: LlmSpec) => void;
   onRemove?: () => void;
-}) {
+};
+
+/** A model row while editing: its model list is fetched from the chosen provider. */
+function LiveModelRow(props: ModelRowProps) {
+  const list = useModelList("llm", props.spec.provider);
+  return <ModelRow {...props} list={list} />;
+}
+
+function ModelRow({ index, spec, providers, readOnly, onChange, onRemove, list }: ModelRowProps & { list?: AsyncState<ModelList> }) {
   const id = `llm-${index}`;
+  const known = list?.data?.models.find((m) => m.id === spec.model);
+  // Shown unless the provider says the chosen model cannot think.
+  const canThink = spec.provider === "google" && known?.thinking !== false;
   const thinking = spec.thinking_level ? "level" : spec.thinking_budget !== null && spec.thinking_budget !== undefined ? "budget" : "default";
   return (
     <div className="rounded-control border border-line p-3">
@@ -101,14 +108,20 @@ function ModelRow({
           </select>
         </Field>
         <Field id={`${id}-model`} label="Model">
-          <input
-            id={`${id}-model`}
-            required
-            value={spec.model}
-            readOnly={readOnly}
-            onChange={(e) => onChange({ ...spec, model: e.target.value })}
-            className={inputClass}
-          />
+          {list ? (
+            <ModelPicker
+              id={`${id}-model`}
+              list={list}
+              provider={spec.provider}
+              value={spec.model}
+              onChange={(model) => {
+                const thinks = list.data?.models.find((m) => m.id === model)?.thinking !== false;
+                onChange(thinks ? { ...spec, model } : { ...spec, model, thinking_level: null, thinking_budget: null });
+              }}
+            />
+          ) : (
+            <input id={`${id}-model`} required value={spec.model} readOnly className={inputClass} />
+          )}
         </Field>
         <Field id={`${id}-temperature`} label="Temperature" hint="Empty: provider default">
           <input
@@ -124,7 +137,7 @@ function ModelRow({
           />
         </Field>
       </div>
-      {spec.provider === "google" && (
+      {canThink && (
         <div className="mt-3 grid gap-3 sm:grid-cols-[10rem_1fr]">
           <Field id={`${id}-thinking`} label="Thinking" hint="Low thinking keeps the first spoken word fast.">
             <select
@@ -178,6 +191,85 @@ function ModelRow({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function LiveSpeechToText({
+  value,
+  providers,
+  onChange,
+}: {
+  value: AgentDefinition["stt"];
+  providers: Providers["stt"];
+  onChange: (next: AgentDefinition["stt"]) => void;
+}) {
+  const list = useModelList("stt", value.provider);
+  return (
+    <div className="grid gap-3 sm:grid-cols-[10rem_1fr_14rem]">
+      <Field id="stt-provider" label="Provider">
+        <select
+          id="stt-provider"
+          value={value.provider}
+          onChange={(e) => onChange({ ...value, provider: e.target.value as AgentDefinition["stt"]["provider"] })}
+          className={inputClass}
+        >
+          <ProviderOptions available={providers} current={value.provider} />
+        </select>
+      </Field>
+      <Field id="stt-model" label="Model" hint="Models that transcribe live calls.">
+        <ModelPicker
+          id="stt-model"
+          list={list}
+          provider={value.provider}
+          value={value.model}
+          onChange={(model) => onChange({ ...value, model })}
+        />
+      </Field>
+      <Field id="stt-language" label="Language">
+        <LanguagePicker
+          id="stt-language"
+          list={list}
+          model={value.model}
+          value={value.language}
+          onChange={(language) => onChange({ ...value, language })}
+        />
+      </Field>
+    </div>
+  );
+}
+
+function LiveTextToSpeech({
+  value,
+  providers,
+  onChange,
+}: {
+  value: AgentDefinition["tts"];
+  providers: Providers["tts"];
+  onChange: (next: AgentDefinition["tts"]) => void;
+}) {
+  const list = useModelList("tts", value.provider);
+  return (
+    <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
+      <Field id="tts-provider" label="Provider">
+        <select
+          id="tts-provider"
+          value={value.provider}
+          onChange={(e) => onChange({ ...value, provider: e.target.value as AgentDefinition["tts"]["provider"] })}
+          className={inputClass}
+        >
+          <ProviderOptions available={providers} current={value.provider} />
+        </select>
+      </Field>
+      <Field id="tts-model" label="Voice">
+        <ModelPicker
+          id="tts-model"
+          list={list}
+          provider={value.provider}
+          value={value.model}
+          onChange={(model) => onChange({ ...value, model })}
+        />
+      </Field>
     </div>
   );
 }
@@ -275,39 +367,21 @@ export function DefinitionForm({
       </Section>
 
       <Section title="Speech-to-text">
-        <div className="grid gap-3 sm:grid-cols-[10rem_1fr_8rem]">
-          <Field id="stt-provider" label="Provider">
-            <select
-              id="stt-provider"
-              value={value.stt.provider}
-              disabled={readOnly}
-              onChange={(e) => set("stt", { ...value.stt, provider: e.target.value as AgentDefinition["stt"]["provider"] })}
-              className={inputClass}
-            >
-              <ProviderOptions available={providers.stt} current={value.stt.provider} />
-            </select>
-          </Field>
-          <Field id="stt-model" label="Model">
-            <input
-              id="stt-model"
-              required
-              value={value.stt.model}
-              readOnly={readOnly}
-              onChange={(e) => set("stt", { ...value.stt, model: e.target.value })}
-              className={inputClass}
-            />
-          </Field>
-          <Field id="stt-language" label="Language">
-            <input
-              id="stt-language"
-              required
-              value={value.stt.language}
-              readOnly={readOnly}
-              onChange={(e) => set("stt", { ...value.stt, language: e.target.value })}
-              className={inputClass}
-            />
-          </Field>
-        </div>
+        {readOnly ? (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field id="stt-provider" label="Provider">
+              <input id="stt-provider" readOnly value={value.stt.provider} className={inputClass} />
+            </Field>
+            <Field id="stt-model" label="Model">
+              <input id="stt-model" readOnly value={value.stt.model} className={inputClass} />
+            </Field>
+            <Field id="stt-language" label="Language">
+              <input id="stt-language" readOnly value={value.stt.language} className={inputClass} />
+            </Field>
+          </div>
+        ) : (
+          <LiveSpeechToText value={value.stt} providers={providers.stt} onChange={(stt) => set("stt", stt)} />
+        )}
       </Section>
 
       <Section
@@ -315,17 +389,20 @@ export function DefinitionForm({
         description="Fallbacks are tried in order when the model before them errors or times out."
       >
         <div className="space-y-3">
-          {value.llm.map((spec, index) => (
-            <ModelRow
-              key={index}
-              index={index}
-              spec={spec}
-              providers={providers.llm}
-              readOnly={readOnly}
-              onChange={(next) => set("llm", value.llm.map((m, i) => (i === index ? next : m)))}
-              onRemove={index > 0 ? () => set("llm", value.llm.filter((_, i) => i !== index)) : undefined}
-            />
-          ))}
+          {value.llm.map((spec, index) => {
+            const Row = readOnly ? ModelRow : LiveModelRow;
+            return (
+              <Row
+                key={index}
+                index={index}
+                spec={spec}
+                providers={providers.llm}
+                readOnly={readOnly}
+                onChange={(next) => set("llm", value.llm.map((m, i) => (i === index ? next : m)))}
+                onRemove={index > 0 ? () => set("llm", value.llm.filter((_, i) => i !== index)) : undefined}
+              />
+            );
+          })}
         </div>
         {!readOnly && value.llm.length < MAX_MODELS && (
           <Button
@@ -353,29 +430,18 @@ export function DefinitionForm({
       </Section>
 
       <Section title="Voice (text-to-speech)">
-        <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
-          <Field id="tts-provider" label="Provider">
-            <select
-              id="tts-provider"
-              value={value.tts.provider}
-              disabled={readOnly}
-              onChange={(e) => set("tts", { ...value.tts, provider: e.target.value as AgentDefinition["tts"]["provider"] })}
-              className={inputClass}
-            >
-              <ProviderOptions available={providers.tts} current={value.tts.provider} />
-            </select>
-          </Field>
-          <Field id="tts-model" label="Voice model">
-            <input
-              id="tts-model"
-              required
-              value={value.tts.model}
-              readOnly={readOnly}
-              onChange={(e) => set("tts", { ...value.tts, model: e.target.value })}
-              className={inputClass}
-            />
-          </Field>
-        </div>
+        {readOnly ? (
+          <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
+            <Field id="tts-provider" label="Provider">
+              <input id="tts-provider" readOnly value={value.tts.provider} className={inputClass} />
+            </Field>
+            <Field id="tts-model" label="Voice">
+              <input id="tts-model" readOnly value={value.tts.model} className={inputClass} />
+            </Field>
+          </div>
+        ) : (
+          <LiveTextToSpeech value={value.tts} providers={providers.tts} onChange={(tts) => set("tts", tts)} />
+        )}
       </Section>
 
       <Section

@@ -16,7 +16,7 @@ from voice_platform.agent_definitions.repository import (
     AgentRepository,
     Conflict,
 )
-from voice_platform.api.deps import OrgCtx, OrgManager, SessionDep, SettingsDep
+from voice_platform.api.deps import CatalogDep, OrgCtx, OrgManager, SessionDep, SettingsDep
 from voice_platform.api.schemas import (
     AgentCreate,
     AgentDetail,
@@ -26,6 +26,8 @@ from voice_platform.api.schemas import (
     AgentVersionOut,
     AgentVersionSummary,
     DraftSave,
+    ModelListOut,
+    ModelOut,
     ProvidersOut,
     PublishRequest,
     RestoreRequest,
@@ -33,6 +35,7 @@ from voice_platform.api.schemas import (
 from voice_platform.config import ApiSettings
 from voice_platform.db.models import Agent, AgentVersion, User
 from voice_platform.providers import LLM_BUILDERS, STT_BUILDERS, TTS_BUILDERS
+from voice_platform.providers.catalog import CatalogError, ModelKind
 
 router = APIRouter(tags=["agents"])
 
@@ -136,6 +139,36 @@ async def list_providers(_: OrgCtx, settings: SettingsDep) -> ProvidersOut:
             "llm": sorted(p for p in LLM_BUILDERS if p in configured),
             "tts": sorted(p for p in TTS_BUILDERS if p in configured),
         }
+    )
+
+
+@router.get("/api/providers/{kind}/{provider}/models", response_model=ModelListOut)
+async def list_models(
+    kind: ModelKind,
+    provider: str,
+    _: OrgCtx,
+    settings: SettingsDep,
+    catalog: CatalogDep,
+) -> ModelListOut:
+    """Models the provider currently offers for `kind`, fetched live (cached for a while)."""
+    if provider not in settings.configured_providers or not catalog.supports(kind, provider):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No {kind} provider {provider!r}")
+    try:
+        result = await catalog.models(kind, provider)
+    except CatalogError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    return ModelListOut(
+        models=[
+            ModelOut(
+                id=m.id,
+                label=m.label,
+                group=m.group,
+                languages=list(m.languages),
+                thinking=m.thinking,
+            )
+            for m in result.models
+        ],
+        language_names=result.language_names,
     )
 
 

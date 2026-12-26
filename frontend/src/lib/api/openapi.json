@@ -1771,6 +1771,81 @@
         "title": "MembershipOut",
         "type": "object"
       },
+      "ModelListOut": {
+        "description": "A provider's models of one kind, as the provider currently lists them.",
+        "properties": {
+          "language_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Language Names",
+            "type": "object"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelOut"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "models",
+          "language_names"
+        ],
+        "title": "ModelListOut",
+        "type": "object"
+      },
+      "ModelOut": {
+        "properties": {
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "thinking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "group",
+          "languages",
+          "thinking"
+        ],
+        "title": "ModelOut",
+        "type": "object"
+      },
       "OrganizationCreate": {
         "properties": {
           "name": {
@@ -4110,6 +4185,63 @@
           }
         },
         "summary": "List Providers",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/providers/{kind}/{provider}/models": {
+      "get": {
+        "description": "Models the provider currently offers for `kind`, fetched live (cached for a while).",
+        "operationId": "list_models_api_providers__kind___provider__models_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "stt",
+                "llm",
+                "tts"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "title": "Provider",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Models",
         "tags": [
           "agents"
         ]

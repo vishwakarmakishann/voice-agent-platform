@@ -419,6 +419,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/providers/{kind}/{provider}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Models
+         * @description Models the provider currently offers for `kind`, fetched live (cached for a while).
+         */
+        get: operations["list_models_api_providers__kind___provider__models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stats": {
         parameters: {
             query?: never;
@@ -1019,6 +1039,31 @@ export interface components {
         MembershipOut: {
             organization: components["schemas"]["OrganizationOut"];
             role: components["schemas"]["MemberRole"];
+        };
+        /**
+         * ModelListOut
+         * @description A provider's models of one kind, as the provider currently lists them.
+         */
+        ModelListOut: {
+            /** Language Names */
+            language_names: {
+                [key: string]: string;
+            };
+            /** Models */
+            models: components["schemas"]["ModelOut"][];
+        };
+        /** ModelOut */
+        ModelOut: {
+            /** Group */
+            group: string | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Languages */
+            languages: string[];
+            /** Thinking */
+            thinking: boolean | null;
         };
         /** OrganizationCreate */
         OrganizationCreate: {
@@ -2308,6 +2353,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProvidersOut"];
+                };
+            };
+        };
+    };
+    list_models_api_providers__kind___provider__models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "stt" | "llm" | "tts";
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

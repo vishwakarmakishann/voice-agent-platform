@@ -333,3 +333,19 @@ class RestoreRequest(BaseModel):
     """Make a published version the draft. `revision`: the current draft's, if there is one."""
 
     revision: int | None
+
+
+class ModelOut(BaseModel):
+    id: str
+    label: str
+    group: str | None
+    languages: list[str]
+    thinking: bool | None
+
+
+class ModelListOut(BaseModel):
+    """A provider's models of one kind, as the provider currently lists them."""
+
+    models: list[ModelOut]
+    # Names of language codes (speech recognition), e.g. {"hi": "Hindi"}.
+    language_names: dict[str, str]

@@ -12,10 +12,12 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import text
 
 from tests.factories import agent_definition, api_settings
 from voice_platform.agent_definitions.repository import AgentRepository
+from voice_platform.api.app import create_app
 from voice_platform.auth.passwords import hash_password
 from voice_platform.config import ApiSettings
 from voice_platform.db.engine import Database
@@ -167,16 +169,21 @@ async def agents(
 
 
 @pytest.fixture
-async def app_client(settings: ApiSettings, clean_db: Database) -> AsyncIterator[httpx.AsyncClient]:
-    from voice_platform.api.app import create_app
-
+async def api_app(settings: ApiSettings, clean_db: Database) -> AsyncIterator[FastAPI]:
+    """The API with its lifespan running (tests may replace parts of `app.state`)."""
     app = create_app(settings)
     async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://testserver", headers={"origin": ORIGIN}
-        ) as client:
-            yield client
+        yield app
+
+
+@pytest.fixture
+async def app_client(api_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=api_app),
+        base_url="http://testserver",
+        headers={"origin": ORIGIN},
+    ) as client:
+        yield client
 
 
 async def login(client: httpx.AsyncClient, email: str, password: str) -> httpx.Response:

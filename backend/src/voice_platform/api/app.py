@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
+import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
@@ -25,6 +26,7 @@ from voice_platform.api.routers import (
 from voice_platform.config import ApiSettings, get_api_settings
 from voice_platform.db.engine import Database
 from voice_platform.logging_setup import configure_logging
+from voice_platform.providers.catalog import ModelCatalog
 from voice_platform.storage import build_storage
 
 logger = logging.getLogger(__name__)
@@ -52,10 +54,15 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         app.state.storage = build_storage(s)
         app.state.login_limiter = RateLimiter(s.login_attempts_per_minute)
         app.state.call_limiter = RateLimiter(s.call_starts_per_minute)
+        provider_client = httpx.AsyncClient(timeout=s.model_catalog_timeout_seconds)
+        app.state.model_catalog = ModelCatalog(
+            provider_client, s.key_for, ttl_seconds=s.model_catalog_ttl_seconds
+        )
         logger.info("API started (env=%s)", s.app_env)
         try:
             yield
         finally:
+            await provider_client.aclose()
             await app.state.db.dispose()
 
     app = FastAPI(
