@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from sqlalchemy import update
 
-from tests.factories import analytics_settings
+from tests.factories import analytics_settings, call_config
 from voice_platform.agent.persistence import CallWriter
 from voice_platform.analytics import worker as worker_module
 from voice_platform.analytics.analyzer import AnalysisError, AnalysisResult
@@ -54,6 +54,7 @@ async def test_writer_applies_writes_in_order_and_drains(
             organization_id=org_id,
             participant_identity="+15550100",
             models={"stt_provider": "deepgram"},
+            config=call_config(),
         )
 
     writer.submit("start", start)
@@ -89,6 +90,61 @@ async def test_writer_applies_writes_in_order_and_drains(
     assert call.analysis_status is AnalysisStatus.PENDING and call.analysis_available_at
 
 
+async def _start(
+    db: Database, org: Organization, *, prompt: str = "You are a test agent."
+) -> uuid.UUID:
+    async with db.session() as session:
+        call = await OrgCallRepository(session, org.id).create_web_call(
+            f"room-{uuid.uuid4()}", None
+        )
+        await CallRepository(session).start_call(
+            call.id,
+            room_name=call.room_name,
+            channel=CallChannel.WEB,
+            organization_id=org.id,
+            participant_identity=None,
+            models={},
+            config=call_config(prompt=prompt),
+        )
+        return call.id
+
+
+async def test_identical_configs_share_one_snapshot_per_organization(
+    clean_db: Database, orgs: dict[str, Organization]
+) -> None:
+    acme, globex = orgs["acme"], orgs["globex"]
+    first, second = await _start(clean_db, acme), await _start(clean_db, acme)
+    changed = await _start(clean_db, acme, prompt="A different prompt.")
+    other_org = await _start(clean_db, globex)
+    snapshot = {
+        c: (await _get(clean_db, c)).config_snapshot_id for c in (first, second, changed, other_org)
+    }
+    assert snapshot[first] is not None and snapshot[first] == snapshot[second]
+    assert snapshot[changed] != snapshot[first]
+    assert snapshot[other_org] not in (snapshot[first], snapshot[changed])  # never shared
+    async with clean_db.session() as session:
+        detail = await CallRepository(session).get_detail(changed)
+    assert detail is not None and detail.config is not None
+    assert detail.config.prompt == "A different prompt."
+
+
+async def test_a_job_naming_another_organization_is_refused(
+    clean_db: Database, orgs: dict[str, Organization]
+) -> None:
+    call_id = await _start(clean_db, orgs["acme"])
+    async with clean_db.session() as session:
+        with pytest.raises(ValueError, match="another organization"):
+            await CallRepository(session).start_call(
+                call_id,
+                room_name="r",
+                channel=CallChannel.WEB,
+                organization_id=orgs["globex"].id,
+                participant_identity=None,
+                models={},
+                config=call_config(),
+            )
+
+
 async def test_writer_survives_a_failing_write(
     clean_db: Database, orgs: dict[str, Organization]
 ) -> None:
@@ -106,6 +162,7 @@ async def test_writer_survives_a_failing_write(
             organization_id=orgs["acme"].id,
             participant_identity=None,
             models={},
+            config=call_config(),
         )
 
     writer.submit("broken", broken)
@@ -235,6 +292,7 @@ async def test_housekeeping_abandons_unfinalized_finished_rooms(
                 organization_id=orgs["acme"].id,
                 participant_identity="web-caller",
                 models={},
+                config=call_config(),
             )
         await repo.mark_room_finished("room-crashed")
         await repo.mark_room_finished("room-finalizing")

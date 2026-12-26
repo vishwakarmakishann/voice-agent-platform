@@ -73,8 +73,8 @@ async def clean_db(db: Database) -> Database:
     async with db.session() as session:
         await session.execute(
             text(
-                "TRUNCATE call_errors, call_tool_calls, call_turns, calls, user_sessions,"
-                " organization_members, users, organizations"
+                "TRUNCATE call_errors, call_tool_calls, call_turns, calls, call_config_snapshots,"
+                " user_sessions, organization_members, users, organizations"
             )
         )
     return db

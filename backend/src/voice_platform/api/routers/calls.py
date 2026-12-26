@@ -107,10 +107,14 @@ async def get_call(call_id: uuid.UUID, ctx: OrgCtx, session: SessionDep) -> Call
     detail = await OrgCallRepository(session, ctx.organization.id).get_detail(call_id)
     if detail is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")
-    call, turns, tools, errors = detail
+    call = detail.call
     data = {name: getattr(call, name) for name in CallDetail.model_fields if hasattr(call, name)}
     data.update(
-        has_recording=call.recording_key is not None, turns=turns, tool_calls=tools, errors=errors
+        has_recording=call.recording_key is not None,
+        turns=detail.turns,
+        tool_calls=detail.tool_calls,
+        errors=detail.errors,
+        config=detail.config,
     )
     return CallDetail.model_validate(data)
 

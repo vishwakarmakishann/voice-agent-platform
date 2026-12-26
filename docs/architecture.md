@@ -82,6 +82,10 @@ SIP participants are recorded with `channel = sip`.
 - `call_turns`: one row per message, in order (`position`), with `interrupted` and latency
   columns.
 - `call_tool_calls`, `call_errors`: what the agent did and what went wrong.
+- `call_config_snapshots`: the agent configuration a call ran with (prompt, providers and models
+  with fallbacks, turn handling, tools, greeting; never secrets), stored once per distinct
+  configuration and organization (`content_hash`); `calls.config_snapshot_id` points to it.
+- `organizations`, `organization_members`: tenants and per-organization roles.
 
 Enumerations are `VARCHAR` with `CHECK` constraints. All timestamps are `timestamptz`.
 

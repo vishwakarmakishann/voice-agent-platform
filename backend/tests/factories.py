@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from voice_platform.calls.config_snapshot import CallConfig
 from voice_platform.config import AgentSettings, AnalyticsSettings, ApiSettings
 
 PROMPT_FILE = Path(__file__).resolve().parents[1] / "src/voice_platform/agent/prompts/default.md"
@@ -56,3 +57,7 @@ def analytics_settings(**overrides: Any) -> AnalyticsSettings:
         **overrides,
     }
     return AnalyticsSettings(_env_file=None, **values)
+
+
+def call_config(prompt: str = "You are a test agent.", **overrides: Any) -> CallConfig:
+    return CallConfig.from_settings(agent_settings(**overrides), prompt)

@@ -10,6 +10,7 @@ import httpx
 from livekit import api as lkapi
 
 from tests.conftest import ADMIN_PASSWORD, OTHER_PASSWORD, VIEWER_PASSWORD, login
+from tests.factories import call_config
 from voice_platform.calls.repository import (
     CallOutcome,
     CallRepository,
@@ -341,6 +342,7 @@ async def _seed_finished_call(
             organization_id=org.id,
             participant_identity="web-x",
             models={"llm_provider": "groq", "llm_model": "m"},
+            config=call_config(),
         )
     async with db.session() as session:
         repo = CallRepository(session)
@@ -406,6 +408,9 @@ async def test_call_list_detail_and_recording(
     assert detail["avg_e2e_latency_ms"] == 700
     assert detail["tool_calls"][0]["arguments"] == {"a": 1}
     assert detail["has_recording"] is True
+    config = detail["config"]
+    assert config["prompt"] == "You are a test agent." and len(config["prompt_sha256"]) == 64
+    assert [m["model"] for m in config["llm"]] == ["test-model"]
 
     full = await app_client.get(f"/api/calls/{call_id}/recording")
     assert full.status_code == 200 and full.headers["content-type"] == "audio/ogg"
@@ -413,6 +418,13 @@ async def test_call_list_detail_and_recording(
     assert part.status_code == 206 and part.content == b"OggS"
     assert (await app_client.get(f"/api/calls/{other}/recording")).status_code == 404
     assert (await app_client.get(f"/api/calls/{uuid.uuid4()}")).status_code == 404
+
+    # A call the agent never started (or recorded before configurations were) has none.
+    async with db.session() as session:
+        unstarted = await OrgCallRepository(session, orgs["acme"].id).create_web_call(
+            "room-x", None
+        )
+    assert (await app_client.get(f"/api/calls/{unstarted.id}")).json()["config"] is None
 
 
 async def test_delete_restore_and_reanalyze_need_an_organization_admin(

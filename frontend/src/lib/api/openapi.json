@@ -36,6 +36,112 @@
         "title": "CallChannel",
         "type": "string"
       },
+      "CallConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "format_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Format Version",
+            "type": "integer"
+          },
+          "greeting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Greeting"
+          },
+          "llm": {
+            "items": {
+              "$ref": "#/components/schemas/LlmSpec"
+            },
+            "title": "Llm",
+            "type": "array"
+          },
+          "llm_attempt_timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Attempt Timeout Seconds"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "prompt_sha256": {
+            "title": "Prompt Sha256",
+            "type": "string"
+          },
+          "recording_enabled": {
+            "title": "Recording Enabled",
+            "type": "boolean"
+          },
+          "stt": {
+            "$ref": "#/components/schemas/SttConfig"
+          },
+          "stt_failure_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Failure Message"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "tts": {
+            "$ref": "#/components/schemas/TtsConfig"
+          },
+          "turn_handling": {
+            "$ref": "#/components/schemas/TurnHandlingConfig"
+          }
+        },
+        "required": [
+          "prompt",
+          "prompt_sha256",
+          "greeting",
+          "stt_failure_message",
+          "stt",
+          "llm",
+          "llm_attempt_timeout_seconds",
+          "tts",
+          "turn_handling",
+          "tools",
+          "timezone",
+          "recording_enabled"
+        ],
+        "title": "CallConfig",
+        "type": "object"
+      },
       "CallDetail": {
         "properties": {
           "analysis_attempts": {
@@ -81,6 +187,16 @@
           },
           "channel": {
             "$ref": "#/components/schemas/CallChannel"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "format": "date-time",
@@ -400,7 +516,8 @@
           "resolution_notes",
           "turns",
           "tool_calls",
-          "errors"
+          "errors",
+          "config"
         ],
         "title": "CallDetail",
         "type": "object"
@@ -831,6 +948,72 @@
           "samples"
         ],
         "title": "LatencyStat",
+        "type": "object"
+      },
+      "LlmSpec": {
+        "description": "One language model: provider, model and its generation options.\n\nThinking options are Gemini features: `thinking_level` for Gemini 3 models, `thinking_budget`\n(tokens, 0 disables thinking) for Gemini 2.5 models. Unset values use the provider's default.",
+        "properties": {
+          "model": {
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "groq",
+              "google"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
+          },
+          "thinking_budget": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking Budget"
+          },
+          "thinking_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking Level"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "LlmSpec",
         "type": "object"
       },
       "LoginRequest": {
@@ -1337,6 +1520,55 @@
         "title": "StatsOut",
         "type": "object"
       },
+      "SttConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "connect_timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connect Timeout Seconds"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "max_retries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Retries"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "const": "deepgram",
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "language",
+          "connect_timeout_seconds",
+          "max_retries"
+        ],
+        "title": "SttConfig",
+        "type": "object"
+      },
       "ToolCallOut": {
         "properties": {
           "after_position": {
@@ -1385,6 +1617,116 @@
           "created_at"
         ],
         "title": "ToolCallOut",
+        "type": "object"
+      },
+      "TtsConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "const": "deepgram",
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "TtsConfig",
+        "type": "object"
+      },
+      "TurnHandlingConfig": {
+        "additionalProperties": false,
+        "description": "Unset values mean the LiveKit Agents defaults of the agent's pinned SDK version.",
+        "properties": {
+          "endpointing_max_delay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpointing Max Delay"
+          },
+          "endpointing_min_delay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpointing Min Delay"
+          },
+          "interruption_min_duration": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interruption Min Duration"
+          },
+          "interruption_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "vad",
+                  "adaptive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interruption Mode"
+          },
+          "preemptive_generation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preemptive Generation"
+          },
+          "turn_detection": {
+            "anyOf": [
+              {
+                "enum": [
+                  "vad",
+                  "stt"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Detection"
+          }
+        },
+        "required": [
+          "turn_detection",
+          "endpointing_min_delay",
+          "endpointing_max_delay",
+          "interruption_mode",
+          "interruption_min_duration",
+          "preemptive_generation"
+        ],
+        "title": "TurnHandlingConfig",
         "type": "object"
       },
       "TurnOut": {

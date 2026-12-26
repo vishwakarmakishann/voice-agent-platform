@@ -9,6 +9,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from voice_platform.auth.passwords import MIN_PASSWORD_LENGTH
+from voice_platform.calls.config_snapshot import CallConfig
 from voice_platform.db.models import SLUG_PATTERN
 from voice_platform.enums import (
     AnalysisStatus,
@@ -206,6 +207,8 @@ class CallDetail(CallSummary):
     turns: list[TurnOut]
     tool_calls: list[ToolCallOut]
     errors: list[CallErrorOut]
+    # The agent configuration the call ran with; None for calls recorded before it was captured.
+    config: CallConfig | None
 
 
 # -- stats --------------------------------------------------------------------
