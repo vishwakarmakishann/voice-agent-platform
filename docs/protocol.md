@@ -27,10 +27,13 @@ in progress.
 { "v": 1, "type": "turn", "position": 2, "role": "assistant", "text": "It's five past six.",
   "interrupted": false, "offset_ms": 8312, "transcription_delay_ms": null,
   "end_of_turn_delay_ms": null, "llm_ttft_ms": 296.1, "tts_ttfb_ms": 519.4,
-  "e2e_latency_ms": 912.7, "committed_at_ms": 1798125600123 }
+  "e2e_latency_ms": 912.7, "spoken_at_ms": 1798125599210, "committed_at_ms": 1798125600123 }
 ```
 
-- `position` orders turns; `offset_ms` is time since the agent started the call.
+- `position` orders turns; `offset_ms` is time since the agent started the call (the call's
+  stored `started_at`), so it matches the recording.
+- `spoken_at_ms` is when the speaker started (epoch ms, agent worker's clock): the console shows
+  it as the time of day. Added within v1; clients treat a missing value as unknown.
 - Latency fields are milliseconds, or `null` when LiveKit reports none for that turn.
 - `committed_at_ms` is the agent worker's clock (epoch ms). The worker also publishes the
   `lk.transcription` streams, so a transcription segment whose latest update is at or before this

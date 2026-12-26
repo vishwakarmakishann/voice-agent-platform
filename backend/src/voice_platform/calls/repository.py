@@ -122,6 +122,7 @@ class CallRepository:
         room_name: str,
         channel: CallChannel,
         organization_id: uuid.UUID,
+        started_at: datetime,
         agent_id: uuid.UUID | None,
         agent_version_id: uuid.UUID,
         participant_identity: str | None,
@@ -143,7 +144,7 @@ class CallRepository:
             )
             self.db.add(call)
         call.status = CallStatus.IN_PROGRESS
-        call.started_at = utcnow()
+        call.started_at = started_at
         call.participant_identity = participant_identity
         call.agent_id = agent_id
         call.agent_version_id = agent_version_id

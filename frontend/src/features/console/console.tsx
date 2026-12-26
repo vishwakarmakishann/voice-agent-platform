@@ -17,7 +17,7 @@ import { Badge, Card, cx, ErrorNotice, inputClass, Spinner } from "@/components/
 import { type ConsoleTarget, readConsoleTarget, writeConsoleTarget } from "@/features/agents/console-target";
 import { type AgentSummary, api, unwrap } from "@/lib/api/client";
 import { errorOutcome, errorSourceLabel } from "@/lib/errors";
-import { formatClock, formatMs } from "@/lib/format";
+import { formatClock, formatMs, formatTimeOfDay } from "@/lib/format";
 import { CHAT_TOPIC } from "@/lib/protocol";
 import { useAsync } from "@/lib/use-async";
 
@@ -350,7 +350,17 @@ function ConversationRow({ row }: { row: Row }) {
       <li className={cx("flex flex-col", fromUser ? "items-end" : "items-start")}>
         <Meta right={fromUser}>
           <span className="font-medium text-ink-2">{fromUser ? "You" : "Agent"}</span>
-          {turn.offset_ms != null && <span className="font-mono">{formatClock(turn.offset_ms)}</span>}
+          {turn.spoken_at_ms != null ? (
+            <time
+              className="font-mono"
+              dateTime={new Date(turn.spoken_at_ms).toISOString()}
+              title={turn.offset_ms != null ? `${formatClock(turn.offset_ms)} into the call` : undefined}
+            >
+              {formatTimeOfDay(turn.spoken_at_ms)}
+            </time>
+          ) : (
+            turn.offset_ms != null && <span className="font-mono">{formatClock(turn.offset_ms)}</span>
+          )}
           {turn.interrupted && <Badge tone="warn">interrupted</Badge>}
         </Meta>
         <p

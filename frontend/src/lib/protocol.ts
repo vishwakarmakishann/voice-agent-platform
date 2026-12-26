@@ -22,6 +22,8 @@ export type TurnEvent = {
   llm_ttft_ms: number | null;
   tts_ttfb_ms: number | null;
   e2e_latency_ms: number | null;
+  /** When the speaker started (epoch ms, agent worker clock); missing from older agents. */
+  spoken_at_ms?: number | null;
   /** When the agent committed this turn (epoch ms, agent worker clock). */
   committed_at_ms: number;
 };

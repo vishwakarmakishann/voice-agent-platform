@@ -349,6 +349,7 @@ async def _seed_finished_call(
             room_name=call.room_name,
             channel=call.channel,
             organization_id=org.id,
+            started_at=datetime.now(UTC),
             agent_id=agent.id,
             agent_version_id=agent.version_id,
             participant_identity="web-x",

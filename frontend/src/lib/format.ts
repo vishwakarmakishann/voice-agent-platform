@@ -15,6 +15,18 @@ export function formatClock(ms: number): string {
   return h ? `${h}:${m.toString().padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
+const timeOfDay = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+/** A moment as the time of day (24-hour, with seconds) in the viewer's timezone, e.g. 13:16:05. */
+export function formatTimeOfDay(epochMs: number): string {
+  return timeOfDay.format(epochMs);
+}
+
 export function formatMs(ms: number | null | undefined): string {
   if (ms == null) return "—";
   return ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`;

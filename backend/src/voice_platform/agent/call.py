@@ -216,6 +216,11 @@ class CallController:
         # Recorded from the same definition the session runs, so the call can be reproduced.
         config = CallConfig.from_definition(definition, self.settings)
         agent_id = self.agent_id
+        # The call's start: transcript offsets are measured from it and it is stored as
+        # `started_at`, so offset + started_at is exactly when each turn was spoken.
+        self._started_monotonic = time.monotonic()
+        self._started_wall = time.time()
+        started_at = datetime.fromtimestamp(self._started_wall, UTC)
 
         async def write_start(repo: CallRepository) -> None:
             await repo.start_call(
@@ -223,6 +228,7 @@ class CallController:
                 room_name=room_name,
                 channel=channel,
                 organization_id=self.organization_id,
+                started_at=started_at,
                 agent_id=agent_id,
                 agent_version_id=self.agent_version_id,
                 participant_identity=identity,
@@ -231,8 +237,6 @@ class CallController:
             )
 
         self.writer.submit("call start", write_start)
-        self._started_monotonic = time.monotonic()
-        self._started_wall = time.time()
 
         session: AgentSession = AgentSession(
             stt=pipeline.stt,
@@ -327,7 +331,10 @@ class CallController:
             # clock) is directly comparable with their timestamps: a segment last updated before
             # this moment is covered by this turn.
             self._events.publish(
-                "turn", **dataclasses.asdict(turn), committed_at_ms=int(time.time() * 1000)
+                "turn",
+                **dataclasses.asdict(turn),
+                spoken_at_ms=int(spoken_at * 1000),
+                committed_at_ms=int(time.time() * 1000),
             )
 
     def _on_tools_executed(self, event: FunctionToolsExecutedEvent) -> None:

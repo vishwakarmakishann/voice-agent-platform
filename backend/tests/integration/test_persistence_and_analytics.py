@@ -45,6 +45,8 @@ async def test_writer_applies_writes_in_order_and_drains(
     """A SIP-style call: no row exists beforehand; the first write creates it."""
     call_id = uuid.uuid4()
     org_id = orgs["acme"].id
+    # The agent's own start time is stored, so started_at + offset_ms gives each turn's time.
+    started_at = datetime(2026, 12, 26, 13, 16, 0, 250000, tzinfo=UTC)
     writer = CallWriter(clean_db, call_id)
 
     async def start(repo: CallRepository) -> None:
@@ -53,6 +55,7 @@ async def test_writer_applies_writes_in_order_and_drains(
             room_name="sip-room",
             channel=CallChannel.SIP,
             organization_id=org_id,
+            started_at=started_at,
             agent_id=agents["acme"].id,
             agent_version_id=agents["acme"].version_id,
             participant_identity="+15550100",
@@ -89,6 +92,7 @@ async def test_writer_applies_writes_in_order_and_drains(
     call = await _get(clean_db, call_id)
     assert call.channel is CallChannel.SIP and call.status is CallStatus.COMPLETED
     assert call.organization_id == org_id
+    assert call.started_at == started_at
     assert call.turn_count == 5 and call.avg_e2e_latency_ms == 300
     assert call.analysis_status is AnalysisStatus.PENDING and call.analysis_available_at
 
@@ -105,6 +109,7 @@ async def _start(
             room_name=call.room_name,
             channel=CallChannel.WEB,
             organization_id=org.id,
+            started_at=datetime.now(UTC),
             agent_id=agent.id,
             agent_version_id=agent.version_id,
             participant_identity=None,
@@ -147,6 +152,7 @@ async def test_a_job_naming_another_organization_is_refused(
                 room_name="r",
                 channel=CallChannel.WEB,
                 organization_id=orgs["globex"].id,
+                started_at=datetime.now(UTC),
                 agent_id=agents["globex"].id,
                 agent_version_id=agents["globex"].version_id,
                 participant_identity=None,
@@ -170,6 +176,7 @@ async def test_writer_survives_a_failing_write(
             room_name="r",
             channel=CallChannel.WEB,
             organization_id=orgs["acme"].id,
+            started_at=datetime.now(UTC),
             agent_id=agents["acme"].id,
             agent_version_id=agents["acme"].version_id,
             participant_identity=None,
@@ -334,6 +341,7 @@ async def test_housekeeping_abandons_unfinalized_finished_rooms(
                 room_name=room,
                 channel=CallChannel.WEB,
                 organization_id=orgs["acme"].id,
+                started_at=datetime.now(UTC),
                 agent_id=agents["acme"].id,
                 agent_version_id=agents["acme"].version_id,
                 participant_identity="web-caller",
