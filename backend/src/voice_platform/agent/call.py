@@ -301,6 +301,7 @@ class CallController:
                             secrets=SecretBox(self.settings.secret_encryption_key),
                             runtime=self._tool_runtime,
                             runs=self._tool_runs,
+                            filler_delay=self.settings.tool_filler_delay_seconds,
                         )
                         if self._tool_runtime is not None
                         else []
