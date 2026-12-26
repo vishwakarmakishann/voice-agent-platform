@@ -69,9 +69,8 @@ function MemberDirectory({ organizationId, organizationName }: { organizationId:
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader
-        eyebrow={organizationName}
         title="Members"
-        description="People who can sign in to this organization, and what they can do."
+        description={`People who can sign in to ${organizationName}, and what they can do.`}
       />
       {error && (
         <div className="mb-4">

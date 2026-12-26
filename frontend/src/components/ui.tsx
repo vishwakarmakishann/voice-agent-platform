@@ -1,3 +1,5 @@
+import { Search } from "lucide-react";
+import Link from "next/link";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 export function cx(...classes: (string | false | null | undefined)[]): string {
@@ -7,11 +9,11 @@ export function cx(...classes: (string | false | null | undefined)[]): string {
 type ButtonVariant = "primary" | "accent" | "secondary" | "danger" | "ghost";
 
 const buttonStyles: Record<ButtonVariant, string> = {
-  primary: "bg-ink text-white hover:bg-ink-2 disabled:bg-ink-4",
-  accent: "bg-accent text-white hover:bg-accent-hover disabled:opacity-50",
+  primary: "bg-ink text-on-ink hover:bg-ink-2 disabled:bg-ink-4",
+  accent: "bg-accent-fill text-white hover:bg-accent-fill-hover disabled:opacity-50",
   secondary:
     "bg-surface text-ink border border-line-strong hover:bg-hover disabled:text-ink-4 disabled:hover:bg-surface",
-  danger: "bg-bad text-white hover:opacity-90 disabled:opacity-50",
+  danger: "bg-bad-fill text-white hover:opacity-90 disabled:opacity-50",
   ghost: "text-ink-2 hover:bg-hover disabled:text-ink-4",
 };
 
@@ -137,13 +139,11 @@ export function ErrorNotice({
 }
 
 export function PageHeader({
-  eyebrow,
   title,
   description,
   actions,
   actionsBelow = false,
 }: {
-  eyebrow?: string;
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -159,11 +159,6 @@ export function PageHeader({
       )}
     >
       <div className="min-w-0">
-        {eyebrow && (
-          <p className="mb-1 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase max-lg:hidden">
-            {eyebrow}
-          </p>
-        )}
         <h1 className="text-[26px] leading-tight font-semibold tracking-tight text-ink max-lg:sr-only">{title}</h1>
         {description && <p className="text-sm text-ink-3 lg:mt-1">{description}</p>}
       </div>
@@ -197,6 +192,54 @@ export function MobileSaveBar({ message, children }: { message?: ReactNode; chil
     <div className="sticky bottom-0 z-20 mt-4 flex items-center gap-3 rounded-card border border-line bg-surface/95 p-3 shadow-lg backdrop-blur lg:hidden">
       {message && <p className="min-w-0 flex-1 text-sm text-ink-2">{message}</p>}
       <div className={cx("flex shrink-0 gap-2", !message && "flex-1")}>{children}</div>
+    </div>
+  );
+}
+
+/**
+ * Rows of a table that open an item: the row is highlighted on hover, and the item's name is a
+ * link stretched over the whole row (Ctrl/middle-click and the keyboard work as for any link).
+ * Controls inside the row stay usable above it: give them `relative z-10`.
+ */
+export const linkRowClass =
+  "relative cursor-pointer transition-colors hover:bg-subtle has-[a[data-row-link]:focus-visible]:bg-subtle";
+
+export function RowLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
+  return (
+    <Link
+      href={href}
+      data-row-link
+      className={cx("after:absolute after:inset-0 focus-visible:outline-none", className)}
+    >
+      {children}
+    </Link>
+  );
+}
+
+/** A search box for filtering a list as you type. */
+export function SearchInput({
+  value,
+  onChange,
+  placeholder,
+  label,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  label: string;
+}) {
+  return (
+    <div className="relative w-full lg:w-64">
+      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-4" aria-hidden />
+      <input
+        type="search"
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        enterKeyHint="search"
+        className={cx(inputClass, "pl-9")}
+      />
     </div>
   );
 }

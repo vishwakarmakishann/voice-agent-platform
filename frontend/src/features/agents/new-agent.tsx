@@ -67,7 +67,6 @@ function NewAgentForm({ providers }: { providers: Providers }) {
   return (
     <form onSubmit={onSubmit} className="mx-auto max-w-4xl">
       <PageHeader
-        eyebrow="Agents"
         title="New agent"
         description="It starts as an unpublished draft: test it from the console, then publish it."
         actions={

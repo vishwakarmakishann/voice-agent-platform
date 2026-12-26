@@ -11,8 +11,9 @@ import { type DayCount, fillDays } from "./daily-calls";
 
 // Chart colors follow the dataviz reference palette: one sequential hue (blue 500) for single-series
 // marks, recessive chrome, text in text inks only. Status colors are never used for chart series.
-const MARK = "#2370cd";
-const BASELINE = "#c2c2c2";
+// Theme tokens (globals.css): one hue for the series, a quiet baseline.
+const MARK = "var(--color-chart)";
+const BASELINE = "var(--color-chart-baseline)";
 
 const RANGES = [7, 30, 90] as const;
 
@@ -46,7 +47,6 @@ export function Analytics() {
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
-        eyebrow="Monitor"
         title="Analytics"
         actionsBelow
         description="Volume, outcomes and latency for calls started in the selected period."
@@ -60,7 +60,7 @@ export function Analytics() {
                 onClick={() => setDays(value)}
                 className={cx(
                   "flex-1 px-3 py-2 text-sm font-medium first:rounded-l-md last:rounded-r-md lg:flex-none lg:py-1.5",
-                  days === value ? "bg-ink text-white" : "bg-white text-ink-2 hover:bg-hover",
+                  days === value ? "bg-ink text-on-ink" : "bg-surface text-ink-2 hover:bg-hover",
                 )}
               >
                 {value} days

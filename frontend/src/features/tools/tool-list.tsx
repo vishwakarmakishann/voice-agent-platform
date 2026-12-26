@@ -24,14 +24,13 @@ export function ToolList() {
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <PageHeader
-        eyebrow="Agent"
         title="Tools"
         description="APIs and databases your agents can use during a conversation. Choose which ones each agent uses on its settings."
         actions={
           canManage && (
             <Link
               href="/tools/new"
-              className="inline-flex items-center rounded-control bg-ink px-3.5 py-2 text-sm font-medium whitespace-nowrap text-white hover:bg-ink-2"
+              className="inline-flex items-center rounded-control bg-ink px-3.5 py-2 text-sm font-medium whitespace-nowrap text-on-ink hover:bg-ink-2"
             >
               New tool
             </Link>

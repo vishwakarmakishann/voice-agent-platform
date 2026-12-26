@@ -14,7 +14,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PhoneCall,
-  Sparkles,
   UserCog,
   Users,
   Wrench,
@@ -24,6 +23,8 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { Logo } from "@/components/logo";
+import { ThemeSwitcher } from "@/components/theme-switcher";
 import { cx, EmptyState, inputClass } from "@/components/ui";
 import { useCall } from "@/features/console/call-provider";
 import { PRODUCT_NAME } from "@/lib/brand";
@@ -51,7 +52,7 @@ const NAV: NavGroup[] = [
     items: [{ href: "/calls", label: "Call History", short: "Calls", icon: PhoneCall }],
   },
   { title: "Monitor", audience: "member", items: [{ href: "/analytics", label: "Analytics", icon: BarChart3 }] },
-  { title: "Organization", audience: "manager", items: [{ href: "/members", label: "Members", icon: Users }] },
+  { title: "Settings", audience: "manager", items: [{ href: "/members", label: "Members", icon: Users }] },
   {
     title: "Platform",
     audience: "platform",
@@ -94,6 +95,42 @@ function pageTitle(pathname: string): string {
     for (const item of group.items) if (pathname === item.href) return item.label;
   }
   return PRODUCT_NAME;
+}
+
+/** Desktop top bar: where you are, e.g. "Agent / Agents" or "Agents / Agent" (with a link back). */
+function Breadcrumbs({ pathname }: { pathname: string }) {
+  const groups = useNavGroups();
+  for (const group of groups) {
+    for (const item of group.items) {
+      if (pathname === item.href) {
+        return (
+          <ol className="flex min-w-0 items-center gap-1.5 text-sm">
+            <li className="text-ink-3">{group.title}</li>
+            <li aria-hidden className="text-ink-4">/</li>
+            <li className="truncate font-medium text-ink" aria-current="page">
+              {item.label}
+            </li>
+          </ol>
+        );
+      }
+      if (pathname.startsWith(`${item.href}/`)) {
+        return (
+          <ol className="flex min-w-0 items-center gap-1.5 text-sm">
+            <li>
+              <Link href={item.href} className="text-ink-3 hover:text-ink">
+                {item.label}
+              </Link>
+            </li>
+            <li aria-hidden className="text-ink-4">/</li>
+            <li className="truncate font-medium text-ink" aria-current="page">
+              {pageTitle(pathname)}
+            </li>
+          </ol>
+        );
+      }
+    }
+  }
+  return <span className="truncate text-sm font-medium text-ink">{pageTitle(pathname)}</span>;
 }
 
 function CallStatusPill() {
@@ -153,7 +190,7 @@ function OrganizationSwitcher({ className = "px-3 pb-5" }: { className?: string 
 
   return (
     <div className={className}>
-      <label htmlFor="organization" className="mb-1 block px-1 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">
+      <label htmlFor="organization" className="mb-1 block px-1 text-xs font-medium text-ink-4">
         Organization
       </label>
       {user.organizations.length === 1 && membership ? (
@@ -258,7 +295,7 @@ export function MoreMenu() {
   return (
     <div className="mx-auto max-w-lg space-y-5">
       <div className="flex items-center gap-3 px-1">
-        <span className="flex size-11 items-center justify-center rounded-full bg-ink text-base font-semibold text-white">
+        <span className="flex size-11 items-center justify-center rounded-full bg-ink text-base font-semibold text-on-ink">
           {(user.display_name ?? user.email).slice(0, 1).toUpperCase()}
         </span>
         <div className="min-w-0">
@@ -272,7 +309,7 @@ export function MoreMenu() {
       <OrganizationSwitcher className="" />
       {groups.map((group) => (
         <section key={group.title}>
-          <h2 className="mb-2 px-1 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">{group.title}</h2>
+          <h2 className="mb-2 px-1 text-xs font-medium text-ink-4">{group.title}</h2>
           <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
             {group.items.map(({ href, label, icon: Icon }) => (
               <li key={href}>
@@ -286,6 +323,10 @@ export function MoreMenu() {
           </ul>
         </section>
       ))}
+      <section>
+        <h2 className="mb-2 px-1 text-xs font-medium text-ink-4">Appearance</h2>
+        <ThemeSwitcher className="border border-line" />
+      </section>
       <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
         <li>
           <Link href="/account" className={row}>
@@ -320,62 +361,75 @@ export function AppShell({ children }: { children: ReactNode }) {
     });
   }
 
+  const initials = (user.display_name ?? user.email).slice(0, 1).toUpperCase();
   const sidebar = (
-    <aside
-      aria-label="Primary"
-      className="flex h-full w-64 flex-col border-r border-line bg-[#fafafc]"
-    >
-      <div className="flex items-center gap-2.5 px-5 pt-5 pb-6">
-        <span className="flex size-8 items-center justify-center rounded-[9px] bg-ink text-white">
-          <Sparkles className="size-4" aria-hidden />
-        </span>
-        <span className="text-[17px] font-semibold tracking-tight">{PRODUCT_NAME}</span>
+    <aside aria-label="Primary" className="flex h-full w-60 flex-col border-r border-line bg-sidebar">
+      <div className="px-4 pt-4 pb-5">
+        <Link href="/console" className="rounded-control focus-visible:outline-2 focus-visible:outline-accent">
+          <Logo />
+        </Link>
       </div>
-      <OrganizationSwitcher />
-      <nav className="flex-1 space-y-6 overflow-y-auto px-3">
+      <OrganizationSwitcher className="px-3 pb-4" />
+      <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4">
         {groups.map((group) => (
           <div key={group.title}>
-            <p className="mb-2 px-3 text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">
-              {group.title}
-            </p>
-            {group.items.map(({ href, label, icon: Icon }) => {
-              const active = isActive(pathname, href);
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  aria-current={active ? "page" : undefined}
-                  className={cx(
-                    "flex items-center gap-3 rounded-control px-3 py-2.5 text-sm",
-                    active ? "bg-hover font-semibold text-ink" : "text-ink-2 hover:bg-hover/70",
-                  )}
-                >
-                  <Icon className={cx("size-4", active ? "text-accent" : "text-ink-3")} aria-hidden />
-                  {label}
-                </Link>
-              );
-            })}
+            <p className="mb-1 px-2.5 text-xs font-medium text-ink-4">{group.title}</p>
+            <ul className="space-y-px">
+              {group.items.map(({ href, label, icon: Icon }) => {
+                const active = isActive(pathname, href);
+                return (
+                  <li key={href}>
+                    <Link
+                      href={href}
+                      aria-current={active ? "page" : undefined}
+                      className={cx(
+                        "flex h-8 items-center gap-2.5 rounded-control px-2.5 text-[13.5px]",
+                        active
+                          ? "bg-surface font-medium text-ink shadow-card ring-1 ring-line"
+                          : "text-ink-2 hover:bg-hover hover:text-ink",
+                      )}
+                    >
+                      <Icon className={cx("size-4 shrink-0", active ? "text-ink" : "text-ink-3")} aria-hidden />
+                      {label}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         ))}
       </nav>
-      <div className="border-t border-line px-5 py-4">
-        <p className="truncate text-sm font-medium">{user.display_name ?? user.email}</p>
-        <p className="text-xs text-ink-3">
-          {membership ? humanize(membership.role) : "No organization"}
-          {user.is_platform_admin && " · Platform admin"}
-        </p>
-        <div className="mt-2 flex items-center gap-4">
-          <Link href="/account" className="flex items-center gap-1.5 text-xs font-medium text-ink-3 hover:text-ink">
-            <KeyRound className="size-3.5" aria-hidden /> Account
+      <div className="space-y-3 border-t border-line px-3 py-3">
+        <div className="flex items-center gap-2.5 px-1">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-pressed text-xs font-semibold text-ink-2">
+            {initials}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[13px] font-medium text-ink">{user.display_name ?? user.email}</p>
+            <p className="truncate text-xs text-ink-3">
+              {membership ? humanize(membership.role) : "No organization"}
+              {user.is_platform_admin && " · Platform admin"}
+            </p>
+          </div>
+          <Link
+            href="/account"
+            aria-label="Account"
+            title="Account"
+            className="flex size-8 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink"
+          >
+            <KeyRound className="size-4" aria-hidden />
           </Link>
           <button
             type="button"
             onClick={() => void signOut()}
-            className="flex items-center gap-1.5 text-xs font-medium text-ink-3 hover:text-ink"
+            aria-label="Sign out"
+            title="Sign out"
+            className="flex size-8 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink"
           >
-            <LogOut className="size-3.5" aria-hidden /> Sign out
+            <LogOut className="size-4" aria-hidden />
           </button>
         </div>
+        <ThemeSwitcher />
       </div>
     </aside>
   );
@@ -396,10 +450,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
             </button>
-            <span className="flex min-w-0 items-center gap-2 text-[17px] font-semibold lg:text-[15px]">
-              <Sparkles className="size-4 shrink-0 text-accent" aria-hidden />
-              <span className="truncate">{pageTitle(pathname)}</span>
-            </span>
+            <span className="truncate text-[17px] font-semibold lg:hidden">{pageTitle(pathname)}</span>
+            <nav aria-label="Breadcrumb" className="hidden min-w-0 lg:block">
+              <Breadcrumbs pathname={pathname} />
+            </nav>
           </div>
           <CallStatusPill />
         </header>

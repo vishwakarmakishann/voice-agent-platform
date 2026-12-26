@@ -301,7 +301,7 @@ export function Console() {
                 type="submit"
                 aria-label="Send message"
                 disabled={!connected || !draft.trim()}
-                className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-ink text-white disabled:bg-line-strong"
+                className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-ink text-on-ink disabled:bg-line-strong"
               >
                 <ArrowUp className="size-4" aria-hidden />
               </button>
@@ -325,7 +325,7 @@ export function Console() {
               type="button"
               onClick={() => void room.disconnect()}
               aria-label="End call"
-              className="flex size-12 shrink-0 items-center justify-center rounded-full bg-bad text-white hover:opacity-90"
+              className="flex size-12 shrink-0 items-center justify-center rounded-full bg-bad-fill text-white hover:opacity-90"
             >
               <PhoneOff className="size-5" />
             </button>
@@ -336,7 +336,7 @@ export function Console() {
               type="button"
               onClick={() => void startCall()}
               disabled={phase === "starting" || !callable}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink px-6 text-base font-medium text-white hover:bg-ink-2 disabled:bg-ink-4 lg:w-auto lg:text-sm"
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink px-6 text-base font-medium text-on-ink hover:bg-ink-2 disabled:bg-ink-4 lg:w-auto lg:text-sm"
             >
               <Phone className="size-4" aria-hidden />
               {phase === "starting" ? "Starting…" : phase === "ended" ? "New call" : "Start call"}
@@ -386,7 +386,7 @@ function ConversationRow({ row }: { row: Row }) {
         <p
           className={cx(
             "max-w-[85%] rounded-[18px] px-4 py-2.5 text-[15px] leading-relaxed",
-            fromUser ? "rounded-br-md bg-accent text-white" : "rounded-bl-md bg-subtle text-ink",
+            fromUser ? "rounded-br-md bg-accent-fill text-white" : "rounded-bl-md bg-subtle text-ink",
           )}
         >
           {turn.text}
@@ -410,7 +410,7 @@ function ConversationRow({ row }: { row: Row }) {
         <p
           className={cx(
             "max-w-[85%] rounded-[18px] px-4 py-2.5 text-[15px] leading-relaxed opacity-70",
-            fromUser ? "rounded-br-md bg-accent text-white" : "rounded-bl-md bg-subtle text-ink",
+            fromUser ? "rounded-br-md bg-accent-fill text-white" : "rounded-bl-md bg-subtle text-ink",
           )}
         >
           {row.text}

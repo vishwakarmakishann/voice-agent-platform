@@ -202,7 +202,7 @@ function CallSummary({ callId, onNewCall }: { callId: string; onNewCall: () => v
           <button
             type="button"
             onClick={onNewCall}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-control bg-ink px-3 py-2 text-sm font-medium text-white hover:bg-ink-2"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-control bg-ink px-3 py-2 text-sm font-medium text-on-ink hover:bg-ink-2"
           >
             <Phone className="size-4" aria-hidden /> New call
           </button>

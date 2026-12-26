@@ -28,7 +28,6 @@ function OrganizationDirectory() {
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader
-        eyebrow="Platform"
         title="Organizations"
         description="Each organization sees only its own calls. Create one per company you serve."
       />
