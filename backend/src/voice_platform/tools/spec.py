@@ -1,17 +1,25 @@
-"""What an HTTP tool is: the parameters the model fills in and the request they become.
+"""What a tool is: the parameters the model fills in, and what they become: an HTTP request or a
+read-only database query written by the tool's owner (the model never writes SQL).
 
-A spec never contains secret values: those are stored encrypted on the tool (see secrets.py) and
-referenced by the authentication type only, so specs can be frozen into agent versions and call
-records safely.
+A spec never contains secret values: those are stored encrypted on the tool (see secrets.py), so
+specs can be frozen into agent versions and call records safely.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any, Literal, Self
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 # The model calls a tool by name: function names allowed by the LLM providers' tool APIs.
 TOOL_NAME_PATTERN = r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$"
@@ -96,10 +104,43 @@ class ResponseHandling(_Strict):
     max_chars: int = Field(default=2000, ge=100, le=20_000)
 
 
-class HttpToolSpec(_Strict):
+class _ToolSpecBase(_Strict):
     # Tells the model when to use the tool, e.g. "Look up an order's delivery status".
     description: str = Field(min_length=1, max_length=1000)
     parameters: list[ToolParameter] = Field(default_factory=list, max_length=20)
+    # Said while the tool runs, e.g. "One moment, let me check that."
+    filler_message: str | None = Field(default=None, max_length=300)
+
+    @field_validator("filler_message", mode="before")
+    @classmethod
+    def _strip_filler(cls, value: object) -> object:
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _check_parameter_names(self) -> Self:
+        names = [p.name for p in self.parameters]
+        if len(set(names)) != len(names):
+            raise ValueError("Parameter names must be unique")
+        return self
+
+    def parameters_schema(self) -> dict[str, Any]:
+        """The JSON schema of the arguments, as the model sees it."""
+        properties: dict[str, Any] = {}
+        for p in self.parameters:
+            schema: dict[str, Any] = {"type": p.type, "description": p.description}
+            if p.enum is not None:
+                schema["enum"] = p.enum
+            properties[p.name] = schema
+        return {
+            "type": "object",
+            "properties": properties,
+            "required": [p.name for p in self.parameters if p.required],
+            "additionalProperties": False,
+        }
+
+
+class HttpToolSpec(_ToolSpecBase):
+    kind: Literal["http"]
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
     # May contain {parameter} placeholders in the path, e.g. https://api.example.com/orders/{id}.
     url: str = Field(min_length=1, max_length=2000)
@@ -111,19 +152,10 @@ class HttpToolSpec(_Strict):
     auth: Authentication = Authentication()
     response: ResponseHandling = ResponseHandling()
     timeout_seconds: float = Field(default=10, ge=0.5, le=30)
-    # Said while the request runs, e.g. "One moment, let me check that."
-    filler_message: str | None = Field(default=None, max_length=300)
-
-    @field_validator("filler_message", mode="before")
-    @classmethod
-    def _strip_filler(cls, value: object) -> object:
-        return (value.strip() or None) if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         names = [p.name for p in self.parameters]
-        if len(set(names)) != len(names):
-            raise ValueError("Parameter names must be unique")
         parts = urlsplit(self.url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError("The URL must start with http:// or https:// and name a host")
@@ -147,20 +179,149 @@ class HttpToolSpec(_Strict):
             used.update(PLACEHOLDER.findall(item.value))
         return used
 
-    def parameters_schema(self) -> dict[str, Any]:
-        """The JSON schema of the arguments, as the model sees it."""
-        properties: dict[str, Any] = {}
-        for p in self.parameters:
-            schema: dict[str, Any] = {"type": p.type, "description": p.description}
-            if p.enum is not None:
-                schema["enum"] = p.enum
-            properties[p.name] = schema
-        return {
-            "type": "object",
-            "properties": properties,
-            "required": [p.name for p in self.parameters if p.required],
-            "additionalProperties": False,
-        }
+    def secret_fields(self) -> frozenset[str]:
+        """The ToolSecret fields this spec needs."""
+        return _AUTH_SECRET_FIELDS[self.auth.type]
+
+
+_AUTH_SECRET_FIELDS: dict[AuthType, frozenset[str]] = {
+    "none": frozenset(),
+    "bearer": frozenset({"token"}),
+    "api_key_header": frozenset({"api_key"}),
+    "basic": frozenset({"username", "password"}),
+}
+
+
+# -- database tools ----------------------------------------------------------------
+
+_HOST = re.compile(r"^[A-Za-z0-9.\-:\[\]]+$")
+_STATEMENT_START = re.compile(r"^\s*(select|with|values|table)\b", re.IGNORECASE)
+
+
+class DatabaseConnection(_Strict):
+    """Where a database tool connects. The password is the tool's secret."""
+
+    host: str = Field(min_length=1, max_length=255)
+    port: int = Field(default=5432, ge=1, le=65535)
+    database: str = Field(min_length=1, max_length=63)
+    username: str = Field(min_length=1, max_length=63)
+    # TLS: require (encrypted), verify-full (encrypted, server certificate checked), or disable.
+    ssl: Literal["disable", "require", "verify-full"] = "require"
+
+    @field_validator("host")
+    @classmethod
+    def _check_host(cls, value: str) -> str:
+        if not _HOST.match(value):
+            raise ValueError("Enter a host name or IP address, without a scheme or path")
+        return value
+
+
+@dataclass(frozen=True)
+class _SqlScan:
+    # The query with every {parameter} outside quotes and comments replaced by $1, $2, ...
+    sql: str
+    # The parameter bound to $1, $2, ... in order.
+    order: tuple[str, ...]
+
+
+def _scan_sql(query: str, parameters: set[str]) -> _SqlScan:
+    """Find {parameter} placeholders outside string literals, quoted identifiers and comments,
+    and check the query is one statement. Raises ValueError with a message for the editor."""
+    out: list[str] = []
+    order: list[str] = []
+    i, n = 0, len(query)
+    while i < n:
+        ch = query[i]
+        if ch in ("'", '"'):  # string literal or quoted identifier; doubled quote escapes
+            end = i + 1
+            while end < n and not (query[end] == ch and query[end + 1 : end + 2] != ch):
+                end += 2 if query[end] == ch else 1
+            literal = query[i : end + 1]
+            for name in PLACEHOLDER.findall(literal):
+                if name in parameters:
+                    raise ValueError(
+                        f"{{{name}}} is inside quotes, where it would be read as text: write it"
+                        f" without quotes, e.g. name ILIKE '%' || {{{name}}} || '%'"
+                    )
+            out.append(literal)
+            i = end + 1
+        elif query.startswith("--", i):
+            end = query.find("\n", i)
+            end = n if end == -1 else end
+            out.append(query[i:end])
+            i = end
+        elif query.startswith("/*", i):
+            end = query.find("*/", i + 2)
+            end = n if end == -1 else end + 2
+            out.append(query[i:end])
+            i = end
+        elif ch == "$" and (match := re.match(r"\$([A-Za-z_]\w*)?\$", query[i:])):
+            tag = match.group(0)  # dollar-quoted string: $$...$$ or $tag$...$tag$
+            end = query.find(tag, i + len(tag))
+            end = n if end == -1 else end + len(tag)
+            out.append(query[i:end])
+            i = end
+        elif ch == "$" and query[i + 1 : i + 2].isdigit():
+            raise ValueError("Use {parameter} placeholders instead of $1, $2, ...")
+        elif ch == "{" and (match := PLACEHOLDER.match(query, i)):
+            name = match.group(1)
+            if name not in parameters:
+                raise ValueError(f"Unknown placeholder: {{{name}}}")
+            if name not in order:
+                order.append(name)
+            out.append(f"${order.index(name) + 1}")
+            i = match.end()
+        elif ch == ";":
+            if query[i + 1 :].strip():
+                raise ValueError("Use a single statement, without ; between statements")
+            i = n  # a trailing semicolon is dropped
+        else:
+            out.append(ch)
+            i += 1
+    return _SqlScan("".join(out).strip(), tuple(order))
+
+
+class DatabaseToolSpec(_ToolSpecBase):
+    """A read-only query the tool's owner writes; the model only supplies the {parameters},
+    which are sent to the database as bound values, never as SQL."""
+
+    kind: Literal["database"]
+    engine: Literal["postgresql"] = "postgresql"
+    connection: DatabaseConnection
+    # e.g. SELECT name, quantity FROM inventory WHERE name ILIKE '%' || {product} || '%'
+    query: str = Field(min_length=1, max_length=10_000)
+    max_rows: int = Field(default=20, ge=1, le=200)
+    # The model receives at most this many characters of the result.
+    max_chars: int = Field(default=2000, ge=100, le=20_000)
+    timeout_seconds: float = Field(default=5, ge=0.5, le=30)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if not _STATEMENT_START.match(self.query):
+            raise ValueError("The query must be a SELECT (or WITH ... SELECT) statement")
+        names = {p.name for p in self.parameters}
+        scan = _scan_sql(self.query, names)
+        if unused := sorted(names - set(scan.order)):
+            raise ValueError(f"Parameters not used in the query: {', '.join(unused)}")
+        return self
+
+    def compiled(self) -> tuple[str, tuple[str, ...]]:
+        """The SQL with $n placeholders, and the parameter bound to each, in order."""
+        scan = _scan_sql(self.query, {p.name for p in self.parameters})
+        return scan.sql, scan.order
+
+    def secret_fields(self) -> frozenset[str]:
+        return frozenset({"password"})
+
+
+AnyToolSpec = HttpToolSpec | DatabaseToolSpec
+# A tool's spec in API bodies and stored JSON, told apart by its "kind".
+ToolSpec = Annotated[AnyToolSpec, Field(discriminator="kind")]
+_TOOL_SPEC: TypeAdapter[AnyToolSpec] = TypeAdapter(ToolSpec)
+
+
+def parse_spec(data: object) -> AnyToolSpec:
+    return _TOOL_SPEC.validate_python(data)
 
 
 class ToolSecret(_Strict):
@@ -171,14 +332,9 @@ class ToolSecret(_Strict):
     username: str | None = Field(default=None, min_length=1, max_length=500)
     password: str | None = Field(default=None, min_length=1, max_length=4000)
 
-    def check_for(self, auth: AuthType) -> None:
-        required = {
-            "none": set(),
-            "bearer": {"token"},
-            "api_key_header": {"api_key"},
-            "basic": {"username", "password"},
-        }[auth]
+    def check_for(self, spec: AnyToolSpec) -> None:
+        required = spec.secret_fields()
         given = {name for name, value in self.model_dump().items() if value is not None}
         if given != required:
             expected = ", ".join(sorted(required)) or "nothing"
-            raise ValueError(f"This authentication needs {expected}")
+            raise ValueError(f"This tool's credentials are: {expected}")

@@ -10,6 +10,8 @@ import { api, unwrap } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
+import { BuiltinTools } from "./builtin-tools";
+
 export function ToolList() {
   const { canManage } = useAuth();
   const [showArchived, setShowArchived] = useState(false);
@@ -17,14 +19,13 @@ export function ToolList() {
     async () => unwrap(await api.GET("/api/tools", { params: { query: { include_archived: showArchived } } })),
     `tools:${showArchived}`,
   );
-  const builtins = useAsync(async () => unwrap(await api.GET("/api/tools/builtins")), "tools:builtins");
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <PageHeader
         eyebrow="Agent"
         title="Tools"
-        description="APIs your agents can call during a conversation. Choose which ones each agent uses on its settings."
+        description="APIs and databases your agents can use during a conversation. Choose which ones each agent uses on its settings."
         actions={
           canManage && (
             <Link
@@ -60,7 +61,7 @@ export function ToolList() {
             <thead className="border-b border-line bg-subtle text-left text-xs text-ink-3">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Tool</th>
-                <th className="px-4 py-2.5 font-medium">Request</th>
+                <th className="px-4 py-2.5 font-medium">Calls</th>
                 <th className="px-4 py-2.5 font-medium">Last change</th>
               </tr>
             </thead>
@@ -80,7 +81,9 @@ export function ToolList() {
                   </td>
                   <td className="max-w-xs px-4 py-3 text-ink-2">
                     <span className="font-mono text-xs">
-                      {tool.spec.method} {new URL(tool.spec.url).host}
+                      {tool.spec.kind === "database"
+                        ? `SQL · ${tool.spec.connection.database} on ${tool.spec.connection.host}`
+                        : `${tool.spec.method} ${new URL(tool.spec.url).host}`}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-ink-2">{formatDateTime(tool.updated_at)}</td>
@@ -90,18 +93,7 @@ export function ToolList() {
           </table>
         )}
       </Card>
-      <Card>
-        <CardHeader title="Built-in tools" />
-        {builtins.error && <ErrorNotice error={builtins.error} onRetry={builtins.reload} />}
-        <ul className="divide-y divide-line text-sm">
-          {builtins.data?.map((tool) => (
-            <li key={tool.key} className="px-5 py-3">
-              <span className="font-medium text-ink">{tool.title}</span>
-              <span className="block text-xs text-ink-3">{tool.description}</span>
-            </li>
-          ))}
-        </ul>
-      </Card>
+      <BuiltinTools />
     </div>
   );
 }

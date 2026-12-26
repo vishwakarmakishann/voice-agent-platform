@@ -173,8 +173,10 @@ class AgentRepository:
         notes: str | None,
         user_id: uuid.UUID,
         tool_snapshots: list[dict[str, Any]],
+        builtin_tool_settings: dict[str, Any],
     ) -> AgentVersion:
-        """Freeze the draft, with `tool_snapshots` (its HTTP tools as they are now)."""
+        """Freeze the draft, with its tools as they are now: `tool_snapshots` (the organization's
+        tools) and `builtin_tool_settings` (settings of the built-in tools it enables)."""
         await self._lock(agent)
         draft = await self.draft(agent)
         if draft is None or draft.revision != expected_revision:
@@ -188,6 +190,7 @@ class AgentRepository:
         draft.published_at = utcnow()
         draft.published_by_user_id = user_id
         draft.tool_snapshots = tool_snapshots
+        draft.builtin_tool_settings = builtin_tool_settings
         agent.published_version_id = draft.id
         await self.db.flush()
         return draft

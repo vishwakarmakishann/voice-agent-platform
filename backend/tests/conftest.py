@@ -79,8 +79,8 @@ async def clean_db(db: Database) -> Database:
         await session.execute(
             text(
                 "TRUNCATE call_errors, call_tool_calls, call_turns, calls, call_config_snapshots,"
-                " agent_versions, agents, tools, user_sessions, organization_members, users,"
-                " organizations"
+                " agent_versions, agents, tools, builtin_tool_settings, user_sessions,"
+                " organization_members, users, organizations"
             )
         )
     return db
@@ -168,6 +168,7 @@ async def agents(
                 notes=None,
                 user_id=owner.id,
                 tool_snapshots=[],
+                builtin_tool_settings={},
             )
             created[slug] = AgentRef(agent.id, version.id)
     return created

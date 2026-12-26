@@ -56,8 +56,9 @@ class AgentDefinition(_Strict):
     tts: TextToSpeech
     turn_handling: TurnHandling = TurnHandling()
     tools: list[ToolName] = Field(default_factory=list)
-    # The organization's HTTP tools the agent may use (see tools/). Publishing freezes them.
-    http_tools: list[uuid.UUID] = Field(default_factory=list, max_length=20)
+    # The organization's own tools (HTTP or database, see tools/) the agent may use. Publishing
+    # freezes them.
+    custom_tools: list[uuid.UUID] = Field(default_factory=list, max_length=20)
     timezone: str | None = Field(default=None, max_length=64)
     recording_enabled: bool = True
 
@@ -74,8 +75,8 @@ class AgentDefinition(_Strict):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
-        if len(set(self.tools)) != len(self.tools) or len(set(self.http_tools)) != len(
-            self.http_tools
+        if len(set(self.tools)) != len(self.tools) or len(set(self.custom_tools)) != len(
+            self.custom_tools
         ):
             raise ValueError("Each tool can be enabled only once")
         if self.timezone is not None:

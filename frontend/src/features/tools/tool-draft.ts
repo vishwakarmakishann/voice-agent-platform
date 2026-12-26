@@ -1,21 +1,56 @@
-import type { HttpToolSpec, ToolSecret } from "@/lib/api/client";
+import type { DatabaseToolSpec, HttpToolSpec, ToolSecret } from "@/lib/api/client";
 
+export type AnyToolSpec = HttpToolSpec | DatabaseToolSpec;
+export type ToolKind = AnyToolSpec["kind"];
 export type AuthType = HttpToolSpec["auth"]["type"];
 
-/** The credential fields each authentication needs. */
-export const SECRET_FIELDS: Record<AuthType, (keyof ToolSecret)[]> = {
+const AUTH_SECRET_FIELDS: Record<AuthType, (keyof ToolSecret)[]> = {
   none: [],
   bearer: ["token"],
   api_key_header: ["api_key"],
   basic: ["username", "password"],
 };
 
-/** What the form edits: the tool's name, its spec, and credentials typed in this session. */
-export type ToolDraft = { name: string; spec: HttpToolSpec; secret: ToolSecret };
+/** The credential fields a tool needs (as the API checks them). */
+export function secretFields(spec: AnyToolSpec): (keyof ToolSecret)[] {
+  return spec.kind === "database" ? ["password"] : AUTH_SECRET_FIELDS[spec.auth.type];
+}
 
-/** Credentials to send: only the fields the authentication uses, and only if all are filled in. */
+/** What the form edits: the tool's name, its spec, and credentials typed in this session. */
+export type ToolDraft = { name: string; spec: AnyToolSpec; secret: ToolSecret };
+
+/** Credentials to send: only the fields the tool uses, and only if all are filled in. */
 export function secretToSend(draft: ToolDraft): ToolSecret | null {
-  const fields = SECRET_FIELDS[draft.spec.auth.type];
+  const fields = secretFields(draft.spec);
   if (fields.length === 0 || fields.some((field) => !draft.secret[field])) return null;
   return Object.fromEntries(fields.map((field) => [field, draft.secret[field]]));
+}
+
+/** An empty spec of `kind`, to fill in; numbers start at the API's defaults. */
+export function blankSpec(kind: ToolKind): AnyToolSpec {
+  const common = { description: "", parameters: [], filler_message: null };
+  if (kind === "database") {
+    return {
+      ...common,
+      kind,
+      engine: "postgresql",
+      connection: { host: "", port: 5432, database: "", username: "", ssl: "require" },
+      query: "",
+      max_rows: 20,
+      max_chars: 2000,
+      timeout_seconds: 5,
+    };
+  }
+  return {
+    ...common,
+    kind,
+    method: "GET",
+    url: "",
+    query: [],
+    headers: [],
+    body: "none",
+    auth: { type: "none" },
+    response: { max_chars: 2000 },
+    timeout_seconds: 10,
+  };
 }

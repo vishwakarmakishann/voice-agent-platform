@@ -204,6 +204,7 @@ function Editor({ agent, providers, onChange }: { agent: AgentDetail; providers:
               providers={providers}
               readOnly={!canManage || !editing}
               outdatedTools={agent.outdated_tools}
+              outdatedBuiltins={agent.outdated_builtins}
               onChange={setWorking}
             />
           ) : (

@@ -16,6 +16,7 @@ from livekit.agents import (
     inference,
     llm,
 )
+from livekit.agents.beta.tools import EndCallTool
 from livekit.agents.stt import STTError
 from livekit.agents.voice.events import CloseReason, ErrorEvent
 
@@ -28,9 +29,10 @@ from voice_platform.agent.call import (
     turn_handling_kwargs,
 )
 from voice_platform.agent.tools import build_tools, spoken_time
-from voice_platform.agent_definitions.definition import TurnHandling
+from voice_platform.agent_definitions.definition import ToolName, TurnHandling
 from voice_platform.enums import CallChannel, CallStatus, EndReason
 from voice_platform.providers import build_pipeline, plugin_modules
+from voice_platform.tools.builtins import CURRENT_TIME_DESCRIPTION, BuiltinToolSettings
 
 
 def test_every_close_reason_has_an_outcome() -> None:
@@ -121,9 +123,32 @@ def test_current_time_is_spoken_on_a_12_hour_clock() -> None:
 
 
 def test_current_time_tool_is_built_when_enabled() -> None:
-    (tool,) = build_tools(agent_definition(tools=["current_time"], timezone="Asia/Kolkata"))
+    (tool,) = build_tools(agent_definition(tools=["current_time"], timezone="Asia/Kolkata"), {})
     assert isinstance(tool, llm.FunctionTool)
     assert tool.info.name == "get_current_time"
+    assert tool.info.description == CURRENT_TIME_DESCRIPTION
+
+
+def test_built_in_tools_follow_the_organization_settings() -> None:
+    definition = agent_definition(tools=["end_call", "current_time"], timezone="Asia/Kolkata")
+    settings: dict[ToolName, BuiltinToolSettings] = {
+        "end_call": BuiltinToolSettings(
+            instructions="Only after the booking is confirmed.", end_instructions="say thanks"
+        ),
+        "current_time": BuiltinToolSettings(instructions="Mention the timezone."),
+    }
+    end_call, current_time = build_tools(definition, settings)
+    assert isinstance(end_call, EndCallTool) and isinstance(current_time, llm.FunctionTool)
+    (end_function,) = end_call.tools
+    assert isinstance(end_function, llm.FunctionTool)
+    description = end_function.info.description or ""
+    assert description.rstrip().endswith("Only after the booking is confirmed.")
+    assert current_time.info.description == f"{CURRENT_TIME_DESCRIPTION}\n\nMention the timezone."
+
+
+def test_built_in_settings_reject_options_of_another_tool() -> None:
+    with pytest.raises(ValueError, match="Only End call"):
+        BuiltinToolSettings(end_instructions="bye").check_for("current_time")
 
 
 # -- speech recognition unavailable ------------------------------------------

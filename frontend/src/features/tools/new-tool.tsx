@@ -4,37 +4,21 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { Button, Card, ErrorNotice, PageHeader } from "@/components/ui";
+import { Button, Card, cx, ErrorNotice, PageHeader } from "@/components/ui";
 import { api, unwrap } from "@/lib/api/client";
 
-import { secretToSend, type ToolDraft } from "./tool-draft";
+import { blankSpec, secretToSend, type ToolDraft, type ToolKind } from "./tool-draft";
 import { ToolForm } from "./tool-form";
 
-/** An empty tool: a GET request without authentication; the rest is filled in by the user. */
-function blankTool(): ToolDraft {
-  return {
-    name: "",
-    spec: {
-      description: "",
-      parameters: [],
-      method: "GET",
-      url: "",
-      query: [],
-      headers: [],
-      body: "none",
-      auth: { type: "none" },
-      response: { max_chars: 2000 },
-      timeout_seconds: 10,
-      filler_message: null,
-    },
-    secret: {},
-  };
-}
+const KINDS: { kind: ToolKind; title: string; summary: string }[] = [
+  { kind: "http", title: "HTTP request", summary: "Call an API: your CRM, booking system or any web service." },
+  { kind: "database", title: "Database query", summary: "Read from a PostgreSQL database with a query you write." },
+];
 
 export function NewTool() {
   const { canManage } = useAuth();
   const router = useRouter();
-  const [draft, setDraft] = useState(blankTool);
+  const [draft, setDraft] = useState<ToolDraft>(() => ({ name: "", spec: blankSpec("http"), secret: {} }));
   const [error, setError] = useState<Error>();
   const [saving, setSaving] = useState(false);
 
@@ -72,6 +56,41 @@ export function NewTool() {
           <ErrorNotice error={error} onDismiss={() => setError(undefined)} />
         </div>
       )}
+      <fieldset className="mb-4 grid gap-3 sm:grid-cols-2">
+        <legend className="sr-only">Kind of tool</legend>
+        {KINDS.map((option) => (
+          <label
+            key={option.kind}
+            className={cx(
+              "flex cursor-pointer items-start gap-3 rounded-card border bg-surface p-4",
+              draft.spec.kind === option.kind ? "border-accent ring-2 ring-accent/20" : "border-line",
+            )}
+          >
+            <input
+              type="radio"
+              name="kind"
+              checked={draft.spec.kind === option.kind}
+              // Keeps the name and what the agent sees; the rest belongs to the other kind.
+              onChange={() =>
+                setDraft({
+                  name: draft.name,
+                  spec: {
+                    ...blankSpec(option.kind),
+                    description: draft.spec.description,
+                    parameters: draft.spec.parameters,
+                  },
+                  secret: {},
+                })
+              }
+              className="mt-1 size-4"
+            />
+            <span>
+              <span className="block font-medium text-ink">{option.title}</span>
+              <span className="block text-xs text-ink-3">{option.summary}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
       <Card>
         <ToolForm value={draft} readOnly={false} hasStoredSecret={false} onChange={setDraft} />
       </Card>

@@ -8,60 +8,21 @@ platform's own network); redirects are not followed; time and response size are 
 
 from __future__ import annotations
 
-import asyncio
-import ipaddress
 import json
 import time
-from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 
+from voice_platform.tools.arguments import (
+    ToolInputError,
+    ToolOutcome,
+    check_destination,
+    clip,
+    validate_arguments,
+)
 from voice_platform.tools.spec import PLACEHOLDER, HttpToolSpec, ToolSecret
-
-
-class ToolInputError(Exception):
-    """The model's arguments do not fit the tool. The message is meant for the model."""
-
-
-@dataclass(frozen=True)
-class ToolOutcome:
-    output: str  # what the model receives
-    ok: bool
-    http_status: int | None
-    duration_ms: float
-
-
-_PYTHON_TYPES: dict[str, tuple[type, ...]] = {
-    "string": (str,),
-    "number": (int, float),
-    "integer": (int,),
-    "boolean": (bool,),
-}
-
-
-def validate_arguments(spec: HttpToolSpec, arguments: dict[str, Any]) -> dict[str, Any]:
-    known = {p.name: p for p in spec.parameters}
-    if unknown := sorted(set(arguments) - set(known)):
-        raise ToolInputError(f"Unknown arguments: {', '.join(unknown)}")
-    values: dict[str, Any] = {}
-    for parameter in spec.parameters:
-        value = arguments.get(parameter.name)
-        if value is None:
-            if parameter.required:
-                raise ToolInputError(f"Missing required argument: {parameter.name}")
-            continue
-        # bool is an int in Python: a boolean is never accepted for a number, and vice versa.
-        is_bool = isinstance(value, bool)
-        if is_bool != (parameter.type == "boolean") or not isinstance(
-            value, _PYTHON_TYPES[parameter.type]
-        ):
-            raise ToolInputError(f"{parameter.name} must be a {parameter.type}")
-        if parameter.enum is not None and value not in parameter.enum:
-            raise ToolInputError(f"{parameter.name} must be one of: {', '.join(parameter.enum)}")
-        values[parameter.name] = value
-    return values
 
 
 def _text(value: Any) -> str:
@@ -81,21 +42,6 @@ def _fill(template: str, values: dict[str, Any], encode: bool) -> str | None:
     return PLACEHOLDER.sub(replace, template)
 
 
-async def _check_destination(host: str, port: int, allow_private: bool) -> None:
-    if allow_private:
-        return
-    try:
-        addresses = [ipaddress.ip_address(host)]
-    except ValueError:
-        try:
-            infos = await asyncio.get_running_loop().getaddrinfo(host, port)
-        except OSError as exc:  # the host name does not resolve
-            raise ToolInputError("The service could not be reached") from exc
-        addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
-    if not addresses or any(not address.is_global for address in addresses):
-        raise ToolInputError("The tool's address is a private or internal network address")
-
-
 def _extract(body: str, path: str | None) -> str:
     if path is None:
         return body
@@ -113,11 +59,7 @@ def _extract(body: str, path: str | None) -> str:
     return node if isinstance(node, str) else json.dumps(node, ensure_ascii=False)
 
 
-def _clip(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[:limit] + " …(truncated)"
-
-
-async def execute(
+async def run_http(
     spec: HttpToolSpec,
     secret: ToolSecret | None,
     arguments: dict[str, Any],
@@ -159,7 +101,7 @@ async def execute(
         placeholders = spec.placeholders()
         body = {k: v for k, v in values.items() if k not in placeholders}
         port = parts.port or (443 if parts.scheme == "https" else 80)
-        await _check_destination(parts.hostname or "", port, allow_private_networks)
+        await check_destination(parts.hostname or "", port, allow_private_networks)
     except ToolInputError as exc:
         return outcome(str(exc), ok=False)
 
@@ -195,6 +137,6 @@ async def execute(
             "The service redirected to another address, which is not followed", False, status
         )
     if status >= 400:
-        detail = _clip(text.strip(), 300)
+        detail = clip(text.strip(), 300)
         return outcome(f"The request failed with HTTP {status}: {detail}", False, status)
-    return outcome(_clip(_extract(text, spec.response.path), spec.response.max_chars), True, status)
+    return outcome(clip(_extract(text, spec.response.path), spec.response.max_chars), True, status)

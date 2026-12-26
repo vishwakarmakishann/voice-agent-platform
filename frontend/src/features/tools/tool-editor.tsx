@@ -10,7 +10,7 @@ import { api, type Tool, type ToolParameter, type ToolTestResult, unwrap } from 
 import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
-import { SECRET_FIELDS, secretToSend, type ToolDraft } from "./tool-draft";
+import { secretFields, secretToSend, type ToolDraft } from "./tool-draft";
 import { ToolForm } from "./tool-form";
 
 function asError(err: unknown, fallback: string): Error {
@@ -36,7 +36,8 @@ function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const typedSecret = Object.values(draft.secret).some(Boolean);
   const dirty = typedSecret || JSON.stringify({ ...draft, secret: {} }) !== JSON.stringify(stored);
-  const authChanged = draft.spec.auth.type !== tool.spec.auth.type;
+  // Stored credentials no longer apply once the tool needs different ones.
+  const credentialsChanged = secretFields(draft.spec).join() !== secretFields(tool.spec).join();
   const readOnly = !canManage || tool.archived;
 
   useEffect(() => {
@@ -127,8 +128,7 @@ function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
         <ToolForm
           value={draft}
           readOnly={readOnly}
-          // After switching authentication the stored credentials no longer apply.
-          hasStoredSecret={tool.has_secret && !authChanged}
+          hasStoredSecret={tool.has_secret && !credentialsChanged}
           onChange={setDraft}
         />
       </Card>
@@ -154,7 +154,7 @@ function TestPanel({ tool, unsaved }: { tool: Tool; unsaved: boolean }) {
   const [result, setResult] = useState<ToolTestResult>();
   const [error, setError] = useState<Error>();
   const [running, setRunning] = useState(false);
-  const missingSecret = SECRET_FIELDS[tool.spec.auth.type].length > 0 && !tool.has_secret;
+  const missingSecret = secretFields(tool.spec).length > 0 && !tool.has_secret;
 
   async function test() {
     setRunning(true);
@@ -187,7 +187,7 @@ function TestPanel({ tool, unsaved }: { tool: Tool; unsaved: boolean }) {
       <CardHeader title="Test" />
       <div className="space-y-3 px-5 py-4">
         <p className="text-xs text-ink-3">
-          Sends a real request with the saved settings{unsaved && " (save your changes first to test them)"}.
+          Runs the saved tool for real ({tool.spec.kind === "database" ? "a read-only query" : "a real request"}){unsaved && " (save your changes first to test them)"}.
         </p>
         {parameters.map((parameter) => (
           <div key={parameter.name}>

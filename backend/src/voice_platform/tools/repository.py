@@ -6,19 +6,28 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import TypeAdapter
 from sqlalchemy import ColumnElement, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from voice_platform.agent_definitions.definition import AgentDefinition, ToolName
 from voice_platform.db.base import utcnow
-from voice_platform.db.models import AgentVersion, Tool
+from voice_platform.db.models import AgentVersion, BuiltinToolSetting, Tool
 from voice_platform.enums import AgentVersionStatus
-from voice_platform.tools.builtins import RESERVED_NAMES
-from voice_platform.tools.spec import HttpToolSpec
+from voice_platform.tools.builtins import RESERVED_NAMES, BuiltinToolSettings
+from voice_platform.tools.spec import AnyToolSpec, parse_spec
+
+_TOOL_NAME: TypeAdapter[ToolName] = TypeAdapter(ToolName)
 
 
 class ToolConflict(Exception):
     """A tool change refused by a naming rule. The message is safe to show."""
+
+
+class ToolsUnavailable(Exception):
+    """An agent refers to tools that no longer exist or are archived."""
 
 
 @dataclass(frozen=True)
@@ -28,11 +37,11 @@ class ToolSnapshot:
     id: uuid.UUID
     name: str
     revision: int
-    spec: HttpToolSpec
+    spec: AnyToolSpec
 
     @classmethod
     def of(cls, tool: Tool) -> ToolSnapshot:
-        return cls(tool.id, tool.name, tool.revision, HttpToolSpec.model_validate(tool.spec))
+        return cls(tool.id, tool.name, tool.revision, parse_spec(tool.spec))
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -48,8 +57,26 @@ class ToolSnapshot:
             uuid.UUID(data["id"]),
             data["name"],
             int(data["revision"]),
-            HttpToolSpec.model_validate(data["spec"]),
+            parse_spec(data["spec"]),
         )
+
+
+@dataclass(frozen=True)
+class BuiltinSnapshot:
+    """A built-in tool's settings as an agent version freezes them (revision 0: defaults)."""
+
+    revision: int
+    settings: BuiltinToolSettings
+
+    def to_json(self) -> dict[str, Any]:
+        return {"revision": self.revision, "settings": self.settings.model_dump(mode="json")}
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> BuiltinSnapshot:
+        return cls(int(data["revision"]), BuiltinToolSettings.model_validate(data["settings"]))
+
+
+DEFAULT_BUILTIN = BuiltinSnapshot(0, BuiltinToolSettings())
 
 
 class ToolRepository:
@@ -80,7 +107,7 @@ class ToolRepository:
         return {tool.id: tool for tool in rows.all()}
 
     async def create(
-        self, name: str, spec: HttpToolSpec, secret_ciphertext: str | None, user_id: uuid.UUID
+        self, name: str, spec: AnyToolSpec, secret_ciphertext: str | None, user_id: uuid.UUID
     ) -> Tool:
         _check_name(name)
         tool = Tool(
@@ -95,7 +122,7 @@ class ToolRepository:
         await self._flush_unique(name)
         return tool
 
-    async def update(self, tool: Tool, *, name: str | None, spec: HttpToolSpec | None) -> None:
+    async def update(self, tool: Tool, *, name: str | None, spec: AnyToolSpec | None) -> None:
         """Change the name or spec; each change is a new revision of the tool."""
         changed = False
         if name is not None and name != tool.name:
@@ -117,6 +144,54 @@ class ToolRepository:
         tool.archived_at = utcnow() if archived else None
         await self._flush_unique(tool.name)
 
+    async def builtin_settings(self) -> dict[ToolName, BuiltinSnapshot]:
+        """The organization's settings of every built-in tool it has changed."""
+        rows = await self.db.scalars(
+            select(BuiltinToolSetting).where(
+                BuiltinToolSetting.organization_id == self.organization_id
+            )
+        )
+        return {
+            _TOOL_NAME.validate_python(row.key): BuiltinSnapshot(
+                row.revision, BuiltinToolSettings.model_validate(row.settings)
+            )
+            for row in rows.all()
+        }
+
+    async def set_builtin_settings(
+        self, key: ToolName, settings: BuiltinToolSettings, user_id: uuid.UUID
+    ) -> BuiltinSnapshot:
+        """Store new settings; a change is a new revision."""
+        where = (
+            BuiltinToolSetting.organization_id == self.organization_id,
+            BuiltinToolSetting.key == key,
+        )
+        if await self.db.scalar(select(BuiltinToolSetting.id).where(*where)) is None:
+            if settings == BuiltinToolSettings():
+                return DEFAULT_BUILTIN
+            # Revision 0 (the defaults) until the update below; safe if two admins race here.
+            await self.db.execute(
+                insert(BuiltinToolSetting)
+                .values(
+                    id=uuid.uuid4(),
+                    organization_id=self.organization_id,
+                    key=key,
+                    settings=BuiltinToolSettings().model_dump(mode="json"),
+                    revision=0,
+                )
+                .on_conflict_do_nothing(index_elements=["organization_id", "key"])
+            )
+        row = await self.db.scalar(select(BuiltinToolSetting).where(*where).with_for_update())
+        if row is None:
+            raise RuntimeError("The settings row exists after the insert")
+        stored = settings.model_dump(mode="json")
+        if row.settings != stored or row.revision == 0:
+            row.settings = stored
+            row.revision += 1
+            row.updated_by_user_id = user_id
+            await self.db.flush()
+        return BuiltinSnapshot(row.revision, settings)
+
     async def _flush_unique(self, name: str) -> None:
         try:
             async with self.db.begin_nested():
@@ -131,32 +206,111 @@ def _check_name(name: str) -> None:
 
 
 @dataclass(frozen=True)
+class FrozenTools:
+    """What publishing an agent version freezes: its tools as they are now (never secrets)."""
+
+    custom: list[ToolSnapshot]
+    builtins: dict[ToolName, BuiltinSnapshot]
+
+    def custom_json(self) -> list[dict[str, Any]]:
+        return [snapshot.to_json() for snapshot in self.custom]
+
+    def builtins_json(self) -> dict[str, Any]:
+        return {key: snapshot.to_json() for key, snapshot in self.builtins.items()}
+
+
+async def current_tools(
+    db: AsyncSession, organization_id: uuid.UUID, definition: AgentDefinition
+) -> FrozenTools:
+    """The definition's tools as they are now. Raises ToolsUnavailable if any is gone."""
+    repo = ToolRepository(db, organization_id)
+    active = await repo.active(definition.custom_tools)
+    if any(tool_id not in active for tool_id in definition.custom_tools):
+        raise ToolsUnavailable
+    builtins = await repo.builtin_settings()
+    return FrozenTools(
+        custom=[ToolSnapshot.of(active[tool_id]) for tool_id in definition.custom_tools],
+        builtins={key: builtins.get(key, DEFAULT_BUILTIN) for key in definition.tools},
+    )
+
+
+def frozen_tools(version: AgentVersion) -> FrozenTools | None:
+    """The tools a published version froze; None for a draft, which uses current tools."""
+    if version.status is not AgentVersionStatus.PUBLISHED:
+        return None
+    return FrozenTools(
+        custom=[ToolSnapshot.from_json(item) for item in version.tool_snapshots or []],
+        builtins={
+            _TOOL_NAME.validate_python(key): BuiltinSnapshot.from_json(item)
+            for key, item in (version.builtin_tool_settings or {}).items()
+        },
+    )
+
+
+async def outdated_tools(
+    db: AsyncSession, organization_id: uuid.UUID, version: AgentVersion | None
+) -> tuple[list[uuid.UUID], list[ToolName]]:
+    """Tools a published version froze that changed (or were archived) since: its custom tools
+    and its built-ins."""
+    frozen = frozen_tools(version) if version is not None else None
+    if frozen is None:
+        return [], []
+    repo = ToolRepository(db, organization_id)
+    current = await repo.active([t.id for t in frozen.custom])
+    custom = [
+        t.id for t in frozen.custom if t.id not in current or current[t.id].revision != t.revision
+    ]
+    settings = await repo.builtin_settings()
+    builtins = [
+        key
+        for key, snapshot in frozen.builtins.items()
+        if settings.get(key, DEFAULT_BUILTIN).revision != snapshot.revision
+    ]
+    return custom, builtins
+
+
+@dataclass(frozen=True)
 class CallTool:
     snapshot: ToolSnapshot
     secret_ciphertext: str | None
+
+
+@dataclass(frozen=True)
+class CallTools:
+    custom: list[CallTool]
+    builtins: dict[ToolName, BuiltinToolSettings]
 
 
 async def load_call_tools(
     db: AsyncSession,
     organization_id: uuid.UUID,
     version: AgentVersion,
-    tool_ids: list[uuid.UUID],
-) -> list[CallTool]:
-    """The HTTP tools a call uses: frozen in a published version, current for a draft.
+    definition: AgentDefinition,
+) -> CallTools:
+    """The tools a call uses: frozen in a published version, current for a draft.
 
     Secrets are always the tools' current ones, so rotating a credential needs no republish.
+    A draft whose tools were archived since it was saved runs without them.
     """
-    if version.status is AgentVersionStatus.PUBLISHED and version.tool_snapshots is not None:
-        snapshots = [ToolSnapshot.from_json(item) for item in version.tool_snapshots]
-    else:
-        current = await ToolRepository(db, organization_id).active(tool_ids)
-        snapshots = [ToolSnapshot.of(current[i]) for i in tool_ids if i in current]
-    if not snapshots:
-        return []
-    rows = await db.execute(
-        select(Tool.id, Tool.secret_ciphertext).where(
-            Tool.organization_id == organization_id, Tool.id.in_([s.id for s in snapshots])
+    frozen = frozen_tools(version)
+    if frozen is None:
+        repo = ToolRepository(db, organization_id)
+        active = await repo.active(definition.custom_tools)
+        settings = await repo.builtin_settings()
+        frozen = FrozenTools(
+            custom=[ToolSnapshot.of(active[i]) for i in definition.custom_tools if i in active],
+            builtins={key: settings.get(key, DEFAULT_BUILTIN) for key in definition.tools},
         )
+    secrets: dict[uuid.UUID, str | None] = {}
+    if frozen.custom:
+        rows = await db.execute(
+            select(Tool.id, Tool.secret_ciphertext).where(
+                Tool.organization_id == organization_id,
+                Tool.id.in_([s.id for s in frozen.custom]),
+            )
+        )
+        secrets = {tool_id: ciphertext for tool_id, ciphertext in rows}
+    return CallTools(
+        custom=[CallTool(s, secrets.get(s.id)) for s in frozen.custom],
+        builtins={key: snapshot.settings for key, snapshot in frozen.builtins.items()},
     )
-    secrets = {tool_id: ciphertext for tool_id, ciphertext in rows}
-    return [CallTool(s, secrets.get(s.id)) for s in snapshots]

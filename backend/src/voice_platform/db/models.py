@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, get_args
 
 from sqlalchemy import (
     BigInteger,
@@ -24,6 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from voice_platform.agent_definitions.definition import ToolName
 from voice_platform.db.base import Base, TimestampMixin, str_enum, utcnow
 from voice_platform.enums import (
     AgentVersionStatus,
@@ -214,6 +215,9 @@ class AgentVersion(Base):
     # Published versions: the HTTP tools they use, frozen at publication ([{id, name, revision,
     # spec}]). Drafts have none: they use the tools' current definitions.
     tool_snapshots: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # Published versions: the organization's settings of the built-in tools they enable, frozen
+    # at publication ({key: {revision, settings}}). Drafts use the current settings.
+    builtin_tool_settings: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class Tool(TimestampMixin, Base):
@@ -250,6 +254,32 @@ class Tool(TimestampMixin, Base):
     )
     # Archived tools cannot be added to agents; published versions that froze them still work.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BuiltinToolSetting(TimestampMixin, Base):
+    """An organization's settings for one built-in tool (tools/builtins.py). No row: defaults."""
+
+    __tablename__ = "builtin_tool_settings"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "key"),
+        CheckConstraint(
+            "key IN (" + ", ".join(f"'{key}'" for key in get_args(ToolName)) + ")",
+            name="key_known",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    key: Mapped[str] = mapped_column(String(32), nullable=False)
+    # A BuiltinToolSettings.
+    settings: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # Incremented on every change; agent versions record the revision they froze (0: defaults).
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
 
 
 class CallConfigSnapshot(Base):
