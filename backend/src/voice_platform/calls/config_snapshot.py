@@ -45,6 +45,8 @@ class CallConfig(_Frozen):
     llm_attempt_timeout_seconds: float | None
     tts: TtsConfig
     turn_handling: TurnHandling
+    # Decides what unset turn handling meant; None in snapshots recorded before it was captured.
+    livekit_cloud_inference: bool | None = None
     tools: list[str]
     timezone: str | None
     recording_enabled: bool
@@ -68,6 +70,7 @@ class CallConfig(_Frozen):
             llm_attempt_timeout_seconds=d.llm_attempt_timeout_seconds,
             tts=TtsConfig(provider=d.tts.provider, model=d.tts.model),
             turn_handling=d.turn_handling,
+            livekit_cloud_inference=settings.livekit_cloud_inference,
             tools=list(d.tools),
             timezone=d.timezone,
             recording_enabled=d.recording_enabled,

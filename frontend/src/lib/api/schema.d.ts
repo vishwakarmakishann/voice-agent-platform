@@ -697,6 +697,8 @@ export interface components {
             format_version: 1;
             /** Greeting */
             greeting: string | null;
+            /** Livekit Cloud Inference */
+            livekit_cloud_inference?: boolean | null;
             /** Llm */
             llm: components["schemas"]["LlmSpec"][];
             /** Llm Attempt Timeout Seconds */
@@ -1125,6 +1127,8 @@ export interface components {
          * @description Providers an agent may use: supported and with an API key configured.
          */
         ProvidersOut: {
+            /** Livekit Cloud Inference */
+            livekit_cloud_inference: boolean;
             /** Llm */
             llm: ("groq" | "google")[];
             /** Stt */

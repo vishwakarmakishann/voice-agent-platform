@@ -13,6 +13,7 @@ from livekit.agents import (
     DEFAULT_API_CONNECT_OPTIONS,
     APIConnectionError,
     SessionConnectOptions,
+    inference,
     llm,
 )
 from livekit.agents.stt import STTError
@@ -52,18 +53,26 @@ def test_job_metadata_names_the_call_organization_and_agent_version() -> None:
         assert parse_job_metadata(invalid) is None
 
 
-def test_turn_handling_uses_sdk_defaults_when_unset() -> None:
-    assert turn_handling_kwargs(TurnHandling()) == {}
+def test_unset_turn_handling_keeps_sdk_defaults_with_cloud_inference() -> None:
+    assert turn_handling_kwargs(TurnHandling(), cloud_inference=True) == {}
 
 
-def test_turn_handling_passes_only_configured_values() -> None:
+def test_unset_turn_handling_is_local_without_cloud_inference() -> None:
+    options = turn_handling_kwargs(TurnHandling(), cloud_inference=False)["turn_handling"]
+    detector = options["turn_detection"]
+    assert isinstance(detector, inference.TurnDetector)
+    assert detector.model == "turn-detector-v1-mini"  # the local model, never the cloud one
+    assert options["interruption"] == {"mode": "vad"}
+
+
+def test_configured_turn_handling_is_passed_as_set() -> None:
     turn = TurnHandling(
         turn_detection="vad",
         endpointing_min_delay=0.3,
         interruption_mode="vad",
         preemptive_generation=True,
     )
-    assert turn_handling_kwargs(turn) == {
+    expected = {
         "turn_handling": {
             "turn_detection": "vad",
             "endpointing": {"min_delay": 0.3},
@@ -71,6 +80,8 @@ def test_turn_handling_passes_only_configured_values() -> None:
             "preemptive_generation": {"enabled": True},
         }
     }
+    for cloud_inference in (True, False):
+        assert turn_handling_kwargs(turn, cloud_inference=cloud_inference) == expected
 
 
 def test_pipeline_is_built_from_the_agent_definition() -> None:

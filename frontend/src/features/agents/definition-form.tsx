@@ -139,7 +139,11 @@ function ModelRow({ index, spec, providers, readOnly, onChange, onRemove, list }
       </div>
       {canThink && (
         <div className="mt-3 grid gap-3 sm:grid-cols-[10rem_1fr]">
-          <Field id={`${id}-thinking`} label="Thinking" hint="Low thinking keeps the first spoken word fast.">
+          <Field
+            id={`${id}-thinking`}
+            label="Thinking"
+            hint="Less thinking keeps the first spoken word fast. A setting the model does not accept fails when the call starts."
+          >
             <select
               id={`${id}-thinking`}
               value={thinking}
@@ -154,8 +158,8 @@ function ModelRow({ index, spec, providers, readOnly, onChange, onRemove, list }
               className={inputClass}
             >
               <option value="default">Model default</option>
-              <option value="level">Level (Gemini 3)</option>
-              <option value="budget">Token budget (Gemini 2.5)</option>
+              <option value="level">Level</option>
+              <option value="budget">Token budget</option>
             </select>
           </Field>
           {thinking === "level" && (
@@ -278,15 +282,19 @@ function OptionalSelect<T extends string>({
   id,
   value,
   options,
+  defaultLabel,
   readOnly,
   onChange,
 }: {
   id: string;
   value: T | null | undefined;
   options: readonly T[];
+  defaultLabel: string;
   readOnly: boolean;
   onChange: (next: T | null) => void;
 }) {
+  // A stored value this installation no longer offers stays visible rather than vanishing.
+  const shown = value && !options.includes(value) ? [...options, value] : options;
   return (
     <select
       id={id}
@@ -295,10 +303,10 @@ function OptionalSelect<T extends string>({
       onChange={(e) => onChange(e.target.value === "" ? null : (e.target.value as T))}
       className={inputClass}
     >
-      <option value="">LiveKit default</option>
-      {options.map((option) => (
+      <option value="">{defaultLabel}</option>
+      {shown.map((option) => (
         <option key={option} value={option}>
-          {option}
+          {options.includes(option) ? option : `${option} (not available here)`}
         </option>
       ))}
     </select>
@@ -324,6 +332,7 @@ export function DefinitionForm({
   const toggleTool = (tool: "end_call" | "current_time", on: boolean) =>
     set("tools", on ? [...tools, tool] : tools.filter((t) => t !== tool));
   const turn = value.turn_handling;
+  const cloud = providers.livekit_cloud_inference;
 
   return (
     <div className={cx(readOnly && "[&_input]:bg-subtle [&_select]:bg-subtle [&_textarea]:bg-subtle")}>
@@ -454,6 +463,7 @@ export function DefinitionForm({
               id="turn-detection"
               value={turn.turn_detection}
               options={["vad", "stt"] as const}
+              defaultLabel={cloud ? "LiveKit default" : "Default: local turn detector"}
               readOnly={readOnly}
               onChange={(next) => setTurn("turn_detection", next)}
             />
@@ -484,11 +494,12 @@ export function DefinitionForm({
               className={inputClass}
             />
           </Field>
-          <Field id="interruption-mode" label="Interruptions" hint="Adaptive needs LiveKit Cloud.">
+          <Field id="interruption-mode" label="Interruptions">
             <OptionalSelect
               id="interruption-mode"
               value={turn.interruption_mode}
-              options={["vad", "adaptive"] as const}
+              options={cloud ? (["vad", "adaptive"] as const) : (["vad"] as const)}
+              defaultLabel={cloud ? "LiveKit default" : "Default: voice activity"}
               readOnly={readOnly}
               onChange={(next) => setTurn("interruption_mode", next)}
             />
@@ -520,7 +531,11 @@ export function DefinitionForm({
             </select>
           </Field>
         </div>
-        <p className="text-xs text-ink-3">Empty fields use the LiveKit Agents defaults.</p>
+        <p className="text-xs text-ink-3">
+          {cloud
+            ? "Empty fields use the LiveKit Agents defaults."
+            : "Empty fields use local defaults: this installation does not use LiveKit Cloud inference."}
+        </p>
       </Section>
 
       <Section title="Tools and recording">

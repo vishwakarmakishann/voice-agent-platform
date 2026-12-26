@@ -52,12 +52,19 @@ def _rules() -> Iterator[None]:
         raise HTTPException(code, str(exc)) from exc
 
 
-def _check_providers(definition: AgentDefinition, settings: ApiSettings) -> None:
+def _check_deployment(definition: AgentDefinition, settings: ApiSettings) -> None:
+    """Refuse settings this installation cannot run: providers without a key, cloud-only modes."""
     missing = sorted(definition.providers - settings.configured_providers)
     if missing:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"No API key is configured for: {', '.join(missing)}",
+        )
+    cloud_only = definition.turn_handling.interruption_mode == "adaptive"
+    if cloud_only and not settings.livekit_cloud_inference:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Adaptive interruptions need LiveKit Cloud inference, which is not enabled here",
         )
 
 
@@ -138,6 +145,7 @@ async def list_providers(_: OrgCtx, settings: SettingsDep) -> ProvidersOut:
             "stt": sorted(p for p in STT_BUILDERS if p in configured),
             "llm": sorted(p for p in LLM_BUILDERS if p in configured),
             "tts": sorted(p for p in TTS_BUILDERS if p in configured),
+            "livekit_cloud_inference": settings.livekit_cloud_inference,
         }
     )
 
@@ -191,7 +199,7 @@ async def create_agent(
     body: AgentCreate, ctx: OrgManager, session: SessionDep, settings: SettingsDep
 ) -> AgentDetail:
     """Create an agent with `definition` as its draft; publish it to take calls."""
-    _check_providers(body.definition, settings)
+    _check_deployment(body.definition, settings)
     repo = AgentRepository(session, ctx.organization.id)
     with _rules():
         agent = await repo.create(body.name, body.definition, ctx.user.id)
@@ -227,7 +235,7 @@ async def save_draft(
     session: SessionDep,
     settings: SettingsDep,
 ) -> AgentDraftOut:
-    _check_providers(body.definition, settings)
+    _check_deployment(body.definition, settings)
     repo = AgentRepository(session, ctx.organization.id)
     agent = await _agent(repo, agent_id)
     with _rules():
@@ -263,7 +271,7 @@ async def publish_draft(
     agent = await _agent(repo, agent_id)
     draft = await repo.draft(agent)
     if draft is not None:  # keys may have been removed since the draft was saved
-        _check_providers(AgentDefinition.model_validate(draft.definition), settings)
+        _check_deployment(AgentDefinition.model_validate(draft.definition), settings)
     notes = body.notes.strip() if body.notes and body.notes.strip() else None
     with _rules():
         await repo.publish(agent, expected_revision=body.revision, notes=notes, user_id=ctx.user.id)
@@ -309,7 +317,7 @@ async def restore_version(
     agent = await _agent(repo, agent_id)
     version = await _published_version(repo, agent, number)
     definition = AgentDefinition.model_validate(version.definition)
-    _check_providers(definition, settings)
+    _check_deployment(definition, settings)
     with _rules():
         draft = await repo.save_draft(
             agent, definition, expected_revision=body.revision, user_id=ctx.user.id

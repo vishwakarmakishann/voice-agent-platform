@@ -161,7 +161,15 @@ async def test_only_providers_with_a_key_can_be_used(
 ) -> None:
     await login(app_client, "admin@example.com", ADMIN_PASSWORD)
     providers = (await app_client.get("/api/providers")).json()
-    assert providers == {"stt": ["deepgram"], "llm": ["groq"], "tts": ["deepgram"]}
+    assert providers == {
+        "stt": ["deepgram"],
+        "llm": ["groq"],
+        "tts": ["deepgram"],
+        "livekit_cloud_inference": False,
+    }
+    adaptive = _definition(turn_handling={"interruption_mode": "adaptive"})
+    refused = await app_client.post("/api/agents", json={"name": "Cloud", "definition": adaptive})
+    assert refused.status_code == 422 and "LiveKit Cloud" in refused.json()["detail"]
     gemini = _definition(llm=[{"provider": "google", "model": "gemini-2.5-flash"}])
     res = await app_client.post("/api/agents", json={"name": "Gemini", "definition": gemini})
     assert res.status_code == 422 and "google" in res.json()["detail"]

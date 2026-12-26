@@ -28,6 +28,7 @@ from livekit.agents import (
     AutoSubscribe,
     JobContext,
     SessionConnectOptions,
+    inference,
     llm,
     room_io,
 )
@@ -102,11 +103,18 @@ def parse_job_metadata(raw: str | None) -> JobMetadata | None:
         return None
 
 
-def turn_handling_kwargs(turn: TurnHandling) -> dict[str, Any]:
-    """AgentSession arguments for the configured turn handling; unset values keep SDK defaults."""
+def turn_handling_kwargs(turn: TurnHandling, *, cloud_inference: bool) -> dict[str, Any]:
+    """AgentSession arguments for the agent's turn handling.
+
+    Unset values use the SDK defaults only when LiveKit Cloud inference is available. Those
+    defaults depend on the run mode (`dev` uses the cloud turn detector and adaptive
+    interruptions), so without cloud inference the local equivalents are chosen explicitly.
+    """
     options: dict[str, Any] = {}
     if turn.turn_detection is not None:
         options["turn_detection"] = turn.turn_detection
+    elif not cloud_inference:
+        options["turn_detection"] = inference.TurnDetector(version="v1-mini")
     endpointing = {
         k: v
         for k, v in (
@@ -117,10 +125,11 @@ def turn_handling_kwargs(turn: TurnHandling) -> dict[str, Any]:
     }
     if endpointing:
         options["endpointing"] = endpointing
+    interruption_mode = turn.interruption_mode or (None if cloud_inference else "vad")
     interruption = {
         k: v
         for k, v in (
-            ("mode", turn.interruption_mode),
+            ("mode", interruption_mode),
             ("min_duration", turn.interruption_min_duration),
         )
         if v is not None
@@ -231,7 +240,9 @@ class CallController:
             tts=pipeline.tts,
             vad=self.ctx.proc.userdata["vad"],
             **self._conn_options_kwargs(),
-            **turn_handling_kwargs(definition.turn_handling),
+            **turn_handling_kwargs(
+                definition.turn_handling, cloud_inference=self.settings.livekit_cloud_inference
+            ),
         )
         self.session = session
         session.on("conversation_item_added", self._on_item_added)

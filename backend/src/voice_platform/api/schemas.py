@@ -269,6 +269,8 @@ class ProvidersOut(BaseModel):
     stt: list[SttProvider]
     llm: list[LlmProvider]
     tts: list[TtsProvider]
+    # Without it, unset turn handling means local models, and adaptive interruptions are refused.
+    livekit_cloud_inference: bool
 
 
 class AgentVersionSummary(BaseModel):

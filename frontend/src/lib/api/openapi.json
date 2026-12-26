@@ -471,6 +471,17 @@
             ],
             "title": "Greeting"
           },
+          "livekit_cloud_inference": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Livekit Cloud Inference"
+          },
           "llm": {
             "items": {
               "$ref": "#/components/schemas/LlmSpec"
@@ -1974,6 +1985,10 @@
       "ProvidersOut": {
         "description": "Providers an agent may use: supported and with an API key configured.",
         "properties": {
+          "livekit_cloud_inference": {
+            "title": "Livekit Cloud Inference",
+            "type": "boolean"
+          },
           "llm": {
             "items": {
               "enum": [
@@ -2005,7 +2020,8 @@
         "required": [
           "stt",
           "llm",
-          "tts"
+          "tts",
+          "livekit_cloud_inference"
         ],
         "title": "ProvidersOut",
         "type": "object"

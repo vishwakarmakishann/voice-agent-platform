@@ -92,6 +92,10 @@ class CommonSettings(BaseSettings):
     livekit_api_key: str
     livekit_api_secret: SecretStr
     agent_name: str = Field(min_length=1)
+    # Whether LiveKit Cloud inference (the cloud turn detector, adaptive interruptions) can be
+    # used. Off for self-hosted LiveKit: unset turn handling then means the local turn-detector
+    # model and voice-activity interruptions, in every run mode.
+    livekit_cloud_inference: bool = False
 
     storage_backend: Literal["local"] = "local"
     storage_local_dir: Path
