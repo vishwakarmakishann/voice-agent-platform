@@ -243,7 +243,7 @@ export function Console() {
                 <Mic className="size-6 text-ink-3" aria-hidden />
               </span>
               <p className="text-[17px] font-medium text-ink">
-                {phase === "live" ? "Connected. Say hello." : "Talk to your voice agent"}
+                {phase === "live" ? "Connected. Say hello." : selected ? `Talk to ${selected.name}` : "Talk to your voice agent"}
               </p>
               <p className="max-w-sm text-sm text-ink-3">
                 {phase === "live"
@@ -347,6 +347,8 @@ export function Console() {
 
       <SidePanel
         onNewCall={() => void startCall()}
+        agentId={selected?.id}
+        draft={testDraft}
         // Phones: hidden during a call; after it, the summary comes before the transcript.
         className={cx(inCall && "hidden lg:flex", phase === "ended" && "order-first lg:order-none")}
       />

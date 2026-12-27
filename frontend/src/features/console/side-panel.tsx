@@ -10,7 +10,7 @@ import { Card, CardHeader, cx, ErrorNotice, StatusBadge } from "@/components/ui"
 import { RecordingPlayer } from "@/features/calls/recording-player";
 import { api, type CallDetail, unwrap } from "@/lib/api/client";
 import { formatClock, formatDateTime, formatDuration, formatMs, humanize } from "@/lib/format";
-import type { TurnEvent } from "@/lib/protocol";
+import type { ToolCallEvent, TurnEvent } from "@/lib/protocol";
 import { useAsync } from "@/lib/use-async";
 
 import { useCall } from "./call-provider";
@@ -36,7 +36,18 @@ const END_REASONS: Record<NonNullable<CallDetail["end_reason"]>, string> = {
 const POLL_MS = 2000;
 const POLL_LIMIT_MS = 120_000;
 
-export function SidePanel({ onNewCall, className }: { onNewCall: () => void; className?: string }) {
+export function SidePanel({
+  onNewCall,
+  agentId,
+  draft,
+  className,
+}: {
+  onNewCall: () => void;
+  /** The agent chosen for the next call (shown before a call). */
+  agentId: string | undefined;
+  draft: boolean;
+  className?: string;
+}) {
   const { phase, callId } = useCall();
   return (
     <aside className={cx("flex w-full shrink-0 flex-col gap-4 lg:w-80 lg:gap-5 xl:w-96", className)}>
@@ -45,7 +56,10 @@ export function SidePanel({ onNewCall, className }: { onNewCall: () => void; cla
       ) : phase === "live" || phase === "starting" ? (
         <LivePanel />
       ) : (
-        <RecentCalls />
+        <>
+          {agentId && <AgentOverview key={agentId} agentId={agentId} draft={draft} />}
+          <RecentCalls />
+        </>
       )}
     </aside>
   );
@@ -84,7 +98,7 @@ function LivePanel() {
   const replies = turns.filter((t) => t.role === "assistant");
   const latencies = replies.map((t) => t.e2e_latency_ms).filter((v): v is number => v != null);
   const average = latencies.length ? latencies.reduce((a, b) => a + b, 0) / latencies.length : null;
-  const tools = events.filter((e) => e.type === "tool_call");
+  const tools = events.filter((e): e is ToolCallEvent & LoggedEvent => e.type === "tool_call");
   const errors = events.filter((e) => e.type === "error");
 
   return (
@@ -111,28 +125,57 @@ function LivePanel() {
           <Stat label="Last response" value={formatMs(latencies.at(-1))} />
           <Stat label="Errors" value={String(errors.length)} tone={errors.length ? "bad" : undefined} />
         </dl>
-        {tools.length > 0 && (
-          <div className="border-t border-line px-4 py-3">
-            <p className="mb-2 text-xs text-ink-3">Tools used</p>
-            <div className="flex flex-wrap gap-1.5">
-              {tools.map((tool, i) =>
-                tool.type === "tool_call" ? (
-                  <span
-                    key={i}
-                    className={cx(
-                      "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-xs",
-                      tool.is_error ? "border-bad-line text-bad" : "border-line text-ink-2",
-                    )}
-                  >
-                    <Wrench className="size-3" aria-hidden /> {tool.name}
-                  </span>
-                ) : null,
-              )}
-            </div>
-          </div>
-        )}
       </Card>
+
+      {latencies.length > 0 && (
+        <Card>
+          <CardHeader title="Response time per reply" />
+          <ReplyLatencies values={latencies} />
+        </Card>
+      )}
+
+      {tools.length > 0 && (
+        <Card>
+          <CardHeader title="Tools used" />
+          <ul className="divide-y divide-line">
+            {tools.map((tool, i) => (
+              <li key={`${tool.name}-${i}`} className="flex items-center gap-2.5 px-4 py-2.5 text-sm">
+                <Wrench className={cx("size-3.5 shrink-0", tool.is_error ? "text-bad" : "text-ink-3")} aria-hidden />
+                <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-ink">{tool.name}</span>
+                {tool.is_error && <span className="text-xs font-medium text-bad">Failed</span>}
+                {tool.duration_ms != null && (
+                  <span className="text-xs text-ink-3 tabular-nums">{formatMs(tool.duration_ms)}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
     </>
+  );
+}
+
+/**
+ * The agent's replies in order, each a bar as long as its response time (one hue; the value is
+ * written next to every bar, so the bars are not the only way to read it).
+ */
+function ReplyLatencies({ values }: { values: number[] }) {
+  const max = Math.max(...values);
+  return (
+    <ol className="space-y-1.5 px-4 py-3">
+      {values.map((value, i) => (
+        <li key={i} className="flex items-center gap-2 text-xs">
+          <span className="w-5 shrink-0 text-right text-ink-4 tabular-nums">{i + 1}</span>
+          <span className="h-1.5 flex-1 rounded-full bg-subtle">
+            <span
+              className="block h-full rounded-full"
+              style={{ width: `${Math.max((value / max) * 100, 4)}%`, backgroundColor: "var(--color-chart)" }}
+            />
+          </span>
+          <span className="w-14 shrink-0 text-right text-ink-2 tabular-nums">{formatMs(value)}</span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -261,6 +304,69 @@ function AnalysisCard({ call, timedOut }: { call: CallDetail; timedOut: boolean 
 }
 
 // -------------------------------------------------------------------- no call yet
+
+/** What the next call will use: the agent's version, models, voice and tools. */
+function AgentOverview({ agentId, draft }: { agentId: string; draft: boolean }) {
+  const agent = useAsync(
+    async () => unwrap(await api.GET("/api/agents/{agent_id}", { params: { path: { agent_id: agentId } } })),
+    `console-agent:${agentId}`,
+  );
+  const data = agent.data;
+  const definition = data ? (draft ? data.draft?.definition : data.published?.definition) : undefined;
+  if (agent.error) return <ErrorNotice error={agent.error} onRetry={agent.reload} />;
+  if (!data) return null;
+  const [primary, ...fallbacks] = definition?.llm ?? [];
+  const toolCount = (definition?.tools?.length ?? 0) + (definition?.custom_tools?.length ?? 0);
+  const rows: [string, string][] = definition
+    ? [
+        ["Speech-to-text", `${definition.stt.model} · ${definition.stt.language}`],
+        [
+          "Language model",
+          primary ? `${primary.model}${fallbacks.length ? ` (+${fallbacks.length} fallback)` : ""}` : "—",
+        ],
+        ["Voice", definition.tts.model],
+        ["Tools", toolCount ? String(toolCount) : "None"],
+      ]
+    : [];
+  return (
+    <Card>
+      <CardHeader
+        title={data.name}
+        action={
+          <Link href={`/agents/${data.id}`} className="text-sm text-accent hover:underline">
+            Open
+          </Link>
+        }
+      />
+      <div className="px-4 py-3">
+        <p className="mb-3 text-xs text-ink-3">
+          {draft
+            ? "Calls test the unpublished draft."
+            : data.published_version_number !== null
+              ? `Calls use version ${data.published_version_number}.`
+              : "Not published yet."}
+        </p>
+        {definition && (
+          <dl className="space-y-2 text-sm">
+            {rows.map(([label, value]) => (
+              <div key={label} className="flex justify-between gap-3">
+                <dt className="shrink-0 text-ink-3">{label}</dt>
+                <dd className="min-w-0 truncate text-right text-ink-2" title={value}>
+                  {value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {definition?.greeting && (
+          <p className="mt-3 border-t border-line pt-3 text-xs text-ink-3">
+            Greeting: <span className="text-ink-2">“{definition.greeting}”</span>
+          </p>
+        )}
+      </div>
+    </Card>
+  );
+}
 
 function RecentCalls() {
   const calls = useAsync(
