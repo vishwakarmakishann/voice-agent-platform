@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { useSetPageTitle } from "@/components/page-title";
 import { Badge, Button, Card, CardHeader, ErrorNotice, inputClass, MobileSaveBar, Spinner } from "@/components/ui";
 import { api, type Tool, type ToolParameter, type ToolTestResult, unwrap } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
@@ -29,6 +30,7 @@ export function ToolEditor({ toolId }: { toolId: string }) {
 }
 
 function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
+  useSetPageTitle(tool.name);
   const { canManage } = useAuth();
   const stored: ToolDraft = { name: tool.name, spec: tool.spec, secret: {} };
   const [draft, setDraft] = useState<ToolDraft>(stored);

@@ -6,6 +6,7 @@ import { type ReactNode, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { useConfirm } from "@/components/confirm";
+import { useSetPageTitle } from "@/components/page-title";
 import { Badge, Button, Card, CardHeader, cx, EmptyState, ErrorNotice, Spinner, StatusBadge } from "@/components/ui";
 import { api, type CallDetail, type Schemas, unwrap } from "@/lib/api/client";
 import { errorOutcome, errorSourceLabel, groupRepeatedErrors } from "@/lib/errors";
@@ -62,6 +63,7 @@ function CopyId({ id }: { id: string }) {
 }
 
 function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }) {
+  useSetPageTitle(`Call ${call.id.slice(0, 8)}`);
   const { canManage } = useAuth();
   const [tab, setTab] = useState<Tab>("timeline");
   const confirm = useConfirm();

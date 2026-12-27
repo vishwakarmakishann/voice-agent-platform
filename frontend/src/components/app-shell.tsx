@@ -14,16 +14,19 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PhoneCall,
+  Search,
   UserCog,
   Users,
   Wrench,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { CommandPalette } from "@/components/command-palette";
 import { Logo } from "@/components/logo";
+import { usePageTitle } from "@/components/page-title";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { cx, EmptyState, inputClass } from "@/components/ui";
 import { useCall } from "@/features/console/call-provider";
@@ -100,6 +103,8 @@ function pageTitle(pathname: string): string {
 /** Desktop top bar: where you are, e.g. "Agent / Agents" or "Agents / Agent" (with a link back). */
 function Breadcrumbs({ pathname }: { pathname: string }) {
   const groups = useNavGroups();
+  // A detail page names what it shows, e.g. "Agents / Inventory agent".
+  const named = usePageTitle();
   for (const group of groups) {
     for (const item of group.items) {
       if (pathname === item.href) {
@@ -123,7 +128,7 @@ function Breadcrumbs({ pathname }: { pathname: string }) {
             </li>
             <li aria-hidden className="text-ink-4">/</li>
             <li className="truncate font-medium text-ink" aria-current="page">
-              {pageTitle(pathname)}
+              {named ?? pageTitle(pathname)}
             </li>
           </ol>
         );
@@ -346,10 +351,41 @@ export function MoreMenu() {
   );
 }
 
+/** Search button in the top bar; Ctrl+K / ⌘K opens the same palette from anywhere. */
+function PaletteButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="hidden h-8 w-64 items-center gap-2 rounded-control border border-line bg-subtle px-2.5 text-sm text-ink-4 hover:border-line-strong lg:flex"
+    >
+      <Search className="size-4" aria-hidden />
+      <span className="flex-1 text-left">Search or jump to…</span>
+      {/* The shell renders on the client only, so the platform is known here. */}
+      <kbd className="rounded border border-line bg-surface px-1.5 font-sans text-[11px] text-ink-3">
+        {/Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘K" : "Ctrl K"}
+      </kbd>
+    </button>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { user, membership, signOut } = useAuth();
+  const { user, membership, signOut, canManage } = useAuth();
   const groups = useNavGroups();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const needsOrganization = ORGANIZATION_PAGES.some((page) => isActive(pathname, page));
   // The shell only renders on the client (after the session check), so localStorage is safe here.
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_KEY) === "1");
@@ -455,7 +491,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Breadcrumbs pathname={pathname} />
             </nav>
           </div>
-          <CallStatusPill />
+          <div className="flex items-center gap-3">
+            <PaletteButton onOpen={() => setPaletteOpen(true)} />
+            <CallStatusPill />
+          </div>
         </header>
         {/* Keyed by organization: switching remounts the page, so nothing of the previous one stays. */}
         <main
@@ -466,6 +505,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         </main>
       </div>
       <TabBar />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={closePalette}
+        canManage={canManage}
+        pages={[
+          ...groups.flatMap((group) => group.items),
+          { href: "/account", label: "Account", icon: KeyRound },
+        ]}
+      />
     </div>
   );
 }
