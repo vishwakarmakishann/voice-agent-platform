@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { useSetPageTitle } from "@/components/page-title";
 import { Badge, Button, Card, CardHeader, cx, EmptyState, ErrorNotice, inputClass, MobileSaveBar, Spinner } from "@/components/ui";
 import { type AgentDefinition, type AgentDetail, api, type Providers, unwrap } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
@@ -35,6 +36,7 @@ export function AgentEditor({ agentId }: { agentId: string }) {
 }
 
 function Editor({ agent, providers, onChange }: { agent: AgentDetail; providers: Providers; onChange: () => void }) {
+  useSetPageTitle(agent.name);
   const router = useRouter();
   const { canManage, membership } = useAuth();
   const [tab, setTab] = useState<Tab>("settings");
