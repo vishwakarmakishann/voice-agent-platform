@@ -1,7 +1,7 @@
 "use client";
 
 import { Download, Headphones } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 import { cx } from "@/components/ui";
 
@@ -14,6 +14,9 @@ const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 const MONO_RESTORE_GAIN = 2;
 
 type Graph = { context: AudioContext; mix: GainNode };
+
+/** Lets a page play the recording from a moment, e.g. from a line of the transcript. */
+export type PlayerControls = { playFrom: (ms: number) => void };
 
 /** Brick-wall limiter: when both people speak at once the mono sum can exceed full scale. */
 function createLimiter(context: AudioContext): DynamicsCompressorNode {
@@ -31,8 +34,27 @@ function createLimiter(context: AudioContext): DynamicsCompressorNode {
  * mixed so both voices come out of both speakers; "Separate channels" plays the original stereo
  * (useful for reviewing who spoke when). The downloaded file is always the original.
  */
-export function RecordingPlayer({ src, filename }: { src: string; filename: string }) {
+export function RecordingPlayer({
+  src,
+  filename,
+  ref,
+  onTime,
+}: {
+  src: string;
+  filename: string;
+  ref?: Ref<PlayerControls>;
+  /** Called as playback moves (in ms into the recording). */
+  onTime?: (ms: number) => void;
+}) {
   const audioRef = useRef<HTMLAudioElement>(null);
+  useImperativeHandle(ref, () => ({
+    playFrom(ms: number) {
+      const audio = audioRef.current;
+      if (!audio) return;
+      audio.currentTime = ms / 1000;
+      void audio.play(); // starts the Web Audio graph via onPlay, like the play button
+    },
+  }));
   const graphRef = useRef<Graph | null>(null);
   const [separate, setSeparate] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -78,7 +100,15 @@ export function RecordingPlayer({ src, filename }: { src: string; filename: stri
 
   return (
     <div className="space-y-3">
-      <audio ref={audioRef} controls preload="metadata" src={src} onPlay={onPlay} className="w-full">
+      <audio
+        ref={audioRef}
+        controls
+        preload="metadata"
+        src={src}
+        onPlay={onPlay}
+        onTimeUpdate={(e) => onTime?.(e.currentTarget.currentTime * 1000)}
+        className="w-full"
+      >
         <track kind="captions" />
       </audio>
       <div className="flex flex-wrap items-center gap-3 text-sm text-ink-3">

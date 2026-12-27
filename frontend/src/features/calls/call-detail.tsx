@@ -1,19 +1,21 @@
 "use client";
 
-import { ArrowLeft, Check, Copy, Wrench } from "lucide-react";
+import { ArrowLeft, Check, Copy, Play, Wrench } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { ActionMenu } from "@/components/action-menu";
 import { useConfirm } from "@/components/confirm";
 import { useSetPageTitle } from "@/components/page-title";
+import { useToast } from "@/components/toast";
 import { Badge, Button, Card, CardHeader, cx, EmptyState, ErrorNotice, Spinner, StatusBadge } from "@/components/ui";
 import { api, type CallDetail, type Schemas, unwrap } from "@/lib/api/client";
 import { errorOutcome, errorSourceLabel, groupRepeatedErrors } from "@/lib/errors";
 import { formatDateTime, formatDuration, formatMs, formatNumber, formatTimeOfDay, humanize } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
-import { RecordingPlayer } from "./recording-player";
+import { type PlayerControls, RecordingPlayer } from "./recording-player";
 
 type Turn = Schemas["TurnOut"];
 type ToolCall = Schemas["ToolCallOut"];
@@ -26,7 +28,7 @@ export function CallDetailView({ callId }: { callId: string }) {
   );
   return (
     <div className="mx-auto max-w-6xl">
-      <Link href="/calls" className="mb-4 inline-flex items-center gap-1.5 text-sm text-ink-3 hover:text-ink">
+      <Link href="/calls" className="mb-4 inline-flex items-center gap-1.5 text-sm text-ink-3 hover:text-ink lg:hidden">
         <ArrowLeft className="size-4" aria-hidden /> Call History
       </Link>
       {call.error && <ErrorNotice error={call.error} onRetry={call.reload} />}
@@ -67,16 +69,20 @@ function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }
   const { canManage } = useAuth();
   const [tab, setTab] = useState<Tab>("timeline");
   const confirm = useConfirm();
+  const toast = useToast();
+  const player = useRef<PlayerControls>(null);
+  const [playingMs, setPlayingMs] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<Error>();
   const path = { params: { path: { call_id: call.id } } };
   const open = call.status === "pending" || call.status === "in_progress";
 
-  async function run(action: () => Promise<{ response: Response; error?: unknown }>) {
+  async function run(action: () => Promise<{ response: Response; error?: unknown }>, done: string) {
     setBusy(true);
     setActionError(undefined);
     try {
       unwrap(await action());
+      toast({ message: done });
       onChange();
     } catch (err) {
       setActionError(err instanceof Error ? err : new Error("Action failed"));
@@ -85,117 +91,139 @@ function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }
     }
   }
 
-  const facts: [string, string][] = [
+  async function remove() {
+    const ok = await confirm({
+      title: "Delete this call?",
+      description: "It disappears from Call History. An admin can restore it from Deleted calls.",
+      confirmLabel: "Delete call",
+      destructive: true,
+    });
+    if (ok) await run(() => api.DELETE("/api/calls/{call_id}", path), "Call deleted");
+  }
+
+  const facts: [string, string, boolean?][] = [
     ["Started", formatDateTime(call.started_at ?? call.created_at)],
     ["Duration", formatDuration(call.duration_ms)],
     ["Turns", formatNumber(call.turn_count)],
-    ["Avg latency", formatMs(call.avg_e2e_latency_ms)],
+    ["Avg response", formatMs(call.avg_e2e_latency_ms)],
+    ["Tools used", formatNumber(call.tool_calls.length)],
+    ["Errors", formatNumber(call.error_count), call.error_count > 0],
   ];
 
   return (
-    <div className="space-y-4">
-      <Card className="p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-[22px] font-semibold tracking-tight">Call {call.id.slice(0, 8)}</h1>
-              <StatusBadge value={call.status} />
-              {call.deleted_at && <Badge tone="bad">Deleted</Badge>}
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-ink-3">
-              {call.agent_id && call.agent_name && (
-                <>
-                  <Link href={`/agents/${call.agent_id}`} className="font-medium text-ink-2 hover:text-accent">
-                    {call.agent_name}
-                  </Link>
-                  <span>{agentVersionLabel(call)}</span>
-                  <span aria-hidden>·</span>
-                </>
-              )}
-              {call.end_reason && <span>{humanize(call.end_reason)}</span>}
-              {call.end_reason && <span aria-hidden>·</span>}
-              <CopyId id={call.id} />
-            </div>
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-[22px] font-semibold tracking-tight">Call {call.id.slice(0, 8)}</h1>
+            <StatusBadge value={call.status} />
+            {call.deleted_at && <Badge tone="bad">Deleted</Badge>}
           </div>
-          {canManage && (
-            <div className="flex gap-2">
-              <Button
-                variant="secondary"
-                disabled={busy || open}
-                onClick={() => void run(() => api.POST("/api/calls/{call_id}/reanalyze", path))}
-              >
-                Re-run analysis
-              </Button>
-              {call.deleted_at ? (
-                <Button variant="secondary" disabled={busy} onClick={() => void run(() => api.POST("/api/calls/{call_id}/restore", path))}>
-                  Restore
-                </Button>
-              ) : (
-                <Button
-                  variant="danger"
-                  disabled={busy}
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: "Delete this call?",
-                      description: "It disappears from Call History. An admin can restore it from Deleted calls.",
-                      confirmLabel: "Delete call",
-                      destructive: true,
-                    });
-                    if (ok) void run(() => api.DELETE("/api/calls/{call_id}", path));
-                  }}
-                >
-                  Delete
-                </Button>
-              )}
-            </div>
-          )}
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-ink-3">
+            {call.agent_id && call.agent_name && (
+              <>
+                <Link href={`/agents/${call.agent_id}`} className="font-medium text-ink-2 hover:text-accent">
+                  {call.agent_name}
+                </Link>
+                <span>{agentVersionLabel(call)}</span>
+                <span aria-hidden>·</span>
+              </>
+            )}
+            {call.end_reason && <span>{humanize(call.end_reason)}</span>}
+            {call.end_reason && <span aria-hidden>·</span>}
+            <CopyId id={call.id} />
+          </div>
         </div>
-        <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-line pt-5 sm:grid-cols-4">
-          {facts.map(([label, value]) => (
-            <div key={label}>
-              <dt className="text-xs text-ink-3">{label}</dt>
-              <dd className="mt-0.5 text-[15px] font-medium tabular-nums">{value}</dd>
-            </div>
-          ))}
-        </dl>
-        {call.has_recording && (
-          <div className="mt-5 border-t border-line pt-5">
-            <RecordingPlayer src={`/api/calls/${call.id}/recording`} filename={`call-${call.id}.ogg`} />
+        {canManage && (
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              disabled={busy || open}
+              onClick={() => void run(() => api.POST("/api/calls/{call_id}/reanalyze", path), "Analysis queued")}
+            >
+              Re-run analysis
+            </Button>
+            <ActionMenu
+              label="More actions"
+              items={[
+                call.deleted_at
+                  ? {
+                      label: "Restore call",
+                      onSelect: () => void run(() => api.POST("/api/calls/{call_id}/restore", path), "Call restored"),
+                    }
+                  : { label: "Delete call…", destructive: true, onSelect: () => void remove() },
+              ]}
+            />
           </div>
         )}
-      </Card>
+      </header>
 
-      {actionError && <ErrorNotice error={actionError} />}
+      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-line bg-line shadow-card sm:grid-cols-3 xl:grid-cols-6">
+        {facts.map(([label, value, bad]) => (
+          <div key={label} className="bg-surface px-4 py-3">
+            <dt className="text-xs text-ink-3">{label}</dt>
+            <dd className={cx("mt-0.5 text-[15px] font-medium tabular-nums", bad && "text-bad")}>{value}</dd>
+          </div>
+        ))}
+      </dl>
 
-      <Analysis call={call} />
+      {actionError && <ErrorNotice error={actionError} onDismiss={() => setActionError(undefined)} />}
 
-      <Card>
-        <div role="tablist" aria-label="Call sections" className="flex gap-1 overflow-x-auto border-b border-line px-3 pt-2">
-          {(["timeline", "metrics", "configuration"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={tab === value}
-              onClick={() => setTab(value)}
-              className={cx(
-                "-mb-px border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap",
-                tab === value ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink",
-              )}
-            >
-              {humanize(value)}
-              {value === "timeline" && call.errors.length > 0 && (
-                <span className="ml-1.5 rounded-full bg-bad-subtle px-1.5 text-xs text-bad">{call.errors.length}</span>
-              )}
-            </button>
-          ))}
+      {/* Wide screens: the transcript on the left; the recording and analysis stay beside it. */}
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
+        <Card className="min-w-0">
+          <div role="tablist" aria-label="Call sections" className="flex gap-1 overflow-x-auto border-b border-line px-3 pt-2">
+            {(["timeline", "metrics", "configuration"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={tab === value}
+                onClick={() => setTab(value)}
+                className={cx(
+                  "-mb-px border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap",
+                  tab === value ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink",
+                )}
+              >
+                {value === "timeline" ? "Transcript" : humanize(value)}
+                {value === "timeline" && call.errors.length > 0 && (
+                  <span className="ml-1.5 rounded-full bg-bad-subtle px-1.5 text-xs text-bad">{call.errors.length}</span>
+                )}
+              </button>
+            ))}
+          </div>
+          <div role="tabpanel">
+            {tab === "timeline" && (
+              <Timeline
+                call={call}
+                playingMs={playingMs}
+                onPlayFrom={call.has_recording ? (ms) => player.current?.playFrom(ms) : undefined}
+              />
+            )}
+            {tab === "metrics" && <Metrics call={call} />}
+            {tab === "configuration" && <Configuration call={call} />}
+          </div>
+        </Card>
+
+        {/* Phones: before the transcript, so the player is in view when a time is tapped. */}
+        <div className="order-first space-y-5 lg:sticky lg:top-0 lg:order-none">
+          {call.has_recording && (
+            <Card>
+              <CardHeader title="Recording" />
+              <div className="p-4">
+                <RecordingPlayer
+                  ref={player}
+                  src={`/api/calls/${call.id}/recording`}
+                  filename={`call-${call.id}.ogg`}
+                  onTime={setPlayingMs}
+                />
+                <p className="mt-3 text-xs text-ink-3">Select a time in the transcript to play from there.</p>
+              </div>
+            </Card>
+          )}
+          <Analysis call={call} />
         </div>
-        <div role="tabpanel">
-          {tab === "timeline" && <Timeline call={call} />}
-          {tab === "metrics" && <Metrics call={call} />}
-          {tab === "configuration" && <Configuration call={call} />}
-        </div>
-      </Card>
+      </div>
     </div>
   );
 }
@@ -216,7 +244,7 @@ function Analysis({ call }: { call: CallDetail }) {
       ) : (
         <div className="space-y-4 px-5 py-4">
           <p className="text-[15px] leading-relaxed">{call.summary}</p>
-          <dl className="flex flex-wrap gap-6 text-sm">
+          <dl className="flex flex-wrap gap-x-6 gap-y-3 text-sm">
             {(
               [
                 ["Resolution", call.resolution],
@@ -282,24 +310,65 @@ function ToolCallRow({ tool }: { tool: ToolCall }) {
 }
 
 /** When a turn was spoken (time of day) and how far into the call (matches the recording). */
-function TurnTime({ startedAt, offsetMs }: { startedAt: string | null; offsetMs: number | null }) {
+/** When a turn was spoken (time of day) and how far into the call; plays the recording from
+ * there when `onPlay` is given. */
+function TurnTime({
+  startedAt,
+  offsetMs,
+  onPlay,
+}: {
+  startedAt: string | null;
+  offsetMs: number | null;
+  onPlay?: (ms: number) => void;
+}) {
   if (offsetMs == null) return <span className="w-16 shrink-0" />;
   const spokenAt = startedAt ? Date.parse(startedAt) + offsetMs : null;
-  return (
-    <span className="w-16 shrink-0 pt-0.5 font-mono text-xs leading-tight">
+  const content = (
+    <>
       {spokenAt != null && (
         <time dateTime={new Date(spokenAt).toISOString()} className="block text-ink-2">
           {formatTimeOfDay(spokenAt)}
         </time>
       )}
-      <span className="block text-ink-4" title="Time into the call (same as the recording)">
+      <span className="flex items-center gap-1 text-ink-4">
+        {onPlay && <Play className="size-2.5" aria-hidden />}
         {formatDuration(offsetMs)}
       </span>
-    </span>
+    </>
+  );
+  if (!onPlay) {
+    return (
+      <span className="w-16 shrink-0 pt-0.5 font-mono text-xs leading-tight" title="Time into the call (same as the recording)">
+        {content}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onPlay(offsetMs)}
+      title={`Play the recording from ${formatDuration(offsetMs)}`}
+      className="-m-1 w-[4.5rem] shrink-0 self-start rounded-control p-1 text-left font-mono text-xs leading-tight hover:bg-hover"
+    >
+      {content}
+    </button>
   );
 }
 
-function Timeline({ call }: { call: CallDetail }) {
+function Timeline({
+  call,
+  playingMs,
+  onPlayFrom,
+}: {
+  call: CallDetail;
+  playingMs: number | null;
+  onPlayFrom?: (ms: number) => void;
+}) {
+  // The turn being heard: the last one that started before the playback position.
+  const playing =
+    playingMs === null
+      ? null
+      : call.turns.filter((turn) => turn.offset_ms != null && turn.offset_ms <= playingMs).at(-1)?.position ?? null;
   return (
     <div>
       {call.errors.length > 0 && (
@@ -324,11 +393,15 @@ function Timeline({ call }: { call: CallDetail }) {
       ) : (
         <ol className="divide-y divide-line">
           {call.turns.map((turn) => (
-            <li key={turn.position} className="flex gap-4 px-5 py-4">
-              <TurnTime startedAt={call.started_at} offsetMs={turn.offset_ms} />
+            <li
+              key={turn.position}
+              aria-current={playing === turn.position ? "true" : undefined}
+              className={cx("flex gap-4 px-5 py-4 transition-colors", playing === turn.position && "bg-accent-subtle")}
+            >
+              <TurnTime startedAt={call.started_at} offsetMs={turn.offset_ms} onPlay={onPlayFrom} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className={cx("text-xs font-semibold uppercase", turn.role === "user" ? "text-accent" : "text-ink-3")}>
+                  <span className={cx("text-xs font-semibold", turn.role === "user" ? "text-accent" : "text-ink-3")}>
                     {turn.role === "user" ? "Caller" : "Agent"}
                   </span>
                   {turn.interrupted && <Badge tone="warn">interrupted</Badge>}
@@ -387,19 +460,19 @@ function Metrics({ call }: { call: CallDetail }) {
                       <td className="max-w-xs truncate px-3 py-2 text-ink-2" title={turn.text}>
                         {index + 1}. {turn.text}
                       </td>
-                      <td className="px-3 py-2 text-right" data-label="STT">
+                      <td className="px-3 py-2 text-right whitespace-nowrap" data-label="STT">
                         {formatMs(question?.transcription_delay_ms)}
                       </td>
-                      <td className="px-3 py-2 text-right" data-label="End of turn">
+                      <td className="px-3 py-2 text-right whitespace-nowrap" data-label="End of turn">
                         {formatMs(question?.end_of_turn_delay_ms)}
                       </td>
-                      <td className="px-3 py-2 text-right" data-label="LLM first token">
+                      <td className="px-3 py-2 text-right whitespace-nowrap" data-label="LLM first token">
                         {formatMs(turn.llm_ttft_ms)}
                       </td>
-                      <td className="px-3 py-2 text-right" data-label="TTS first audio">
+                      <td className="px-3 py-2 text-right whitespace-nowrap" data-label="TTS first audio">
                         {formatMs(turn.tts_ttfb_ms)}
                       </td>
-                      <td className="px-3 py-2 text-right font-medium" data-label="Total">
+                      <td className="px-3 py-2 text-right font-medium whitespace-nowrap" data-label="Total">
                         {formatMs(turn.e2e_latency_ms)}
                       </td>
                     </tr>
