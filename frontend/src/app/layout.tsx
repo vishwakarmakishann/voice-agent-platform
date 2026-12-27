@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
+import { cookies } from "next/headers";
 
 import { PRODUCT_NAME } from "@/lib/brand";
+import { parseTheme, THEME_COOKIE } from "@/lib/theme";
 
 import "./globals.css";
 
@@ -16,12 +18,18 @@ export const viewport: Viewport = {
   initialScale: 1,
   // Draw under the notch and home indicator; the shell pads with the safe-area insets.
   viewportFit: "cover",
-  themeColor: "#ffffff",
+  // The browser bar follows the system theme (the top bar's colour in each).
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#1a1a19" },
+  ],
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // A chosen theme is set before the first paint; "system" leaves it to the browser.
+  const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
   return (
-    <html lang="en" className="h-full">
+    <html lang="en" className="h-full" data-theme={theme === "system" ? undefined : theme}>
       <body className="min-h-full font-sans">{children}</body>
     </html>
   );

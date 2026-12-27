@@ -254,7 +254,6 @@ export function CallList() {
       {/* Phones: no outer card, the calls are cards themselves. */}
       <Card className="max-lg:border-0 max-lg:bg-transparent max-lg:shadow-none lg:p-8">
         <PageHeader
-          eyebrow="Analysis"
           title="Calls"
           description="Every call the agent handled, with recordings, latency, tools and diagnostics."
           actions={

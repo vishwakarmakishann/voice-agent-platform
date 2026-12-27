@@ -51,7 +51,6 @@ function AccountDirectory() {
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader
-        eyebrow="Platform"
         title="Accounts"
         description="Every account on this installation. Changes here apply in all organizations."
       />

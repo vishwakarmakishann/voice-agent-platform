@@ -12,7 +12,7 @@ export function AccountSettings() {
   const { user } = useAuth();
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader eyebrow="Account" title={user.display_name ?? user.email} description={user.email} />
+      <PageHeader title={user.display_name ?? user.email} description={user.email} />
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader title="Organizations" />

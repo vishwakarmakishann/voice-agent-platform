@@ -42,7 +42,6 @@ export function NewTool() {
   return (
     <form onSubmit={onSubmit} className="mx-auto max-w-4xl">
       <PageHeader
-        eyebrow="Tools"
         title="New tool"
         description="After creating it you can test it, then turn it on for an agent."
         actions={

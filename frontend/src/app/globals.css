@@ -1,45 +1,71 @@
 @import "tailwindcss";
 
-/* Design tokens: a calm, Apple-like neutral palette with one blue accent. */
+/* Design tokens. Restrained and neutral: warm greys, one blue for actions, links and focus, and
+   status colours only for status. Every colour has a light and a dark value (light-dark()), so
+   dark mode is its own palette, not an inversion. The colour scheme follows the system unless
+   the user chose one (data-theme on <html>, set from the theme cookie by the root layout). */
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial,
     sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
-  --color-page: #f5f5f7;
-  --color-surface: #ffffff;
-  --color-subtle: #f5f5f7;
-  --color-hover: #ebebef;
-  --color-pressed: #dedee3;
-  --color-line: #e8e8ed;
-  --color-line-strong: #d2d2d7;
+  --color-page: light-dark(#f7f7f5, #111110);
+  --color-surface: light-dark(#ffffff, #1a1a19);
+  --color-sidebar: light-dark(#f2f2ef, #151514);
+  --color-subtle: light-dark(#f4f4f1, #212120);
+  --color-hover: light-dark(#eeeeea, #282826);
+  --color-pressed: light-dark(#e5e5e0, #31312e);
+  --color-line: light-dark(#e6e5e0, #2d2d2a);
+  --color-line-strong: light-dark(#d4d3cd, #3e3d39);
 
-  --color-ink: #1d1d1f;
-  --color-ink-2: #424245;
-  --color-ink-3: #6e6e73;
-  --color-ink-4: #8e8e93;
+  --color-ink: light-dark(#1a1a18, #ecebe6);
+  --color-ink-2: light-dark(#43423d, #c8c7c0);
+  --color-ink-3: light-dark(#6a6963, #9a9992);
+  --color-ink-4: light-dark(#91908a, #74736d);
+  /* Text and icons on an ink-filled surface (primary buttons, the brand tile). */
+  --color-on-ink: light-dark(#ffffff, #111110);
 
-  --color-accent: #0071e3;
-  --color-accent-hover: #0062c4;
-  --color-accent-subtle: #edf5ff;
-  --color-accent-line: #b8d7fb;
-  --color-good: #248a3d;
-  --color-good-subtle: #eff8f0;
-  --color-good-line: #c6e6cb;
-  --color-warn: #b54708;
-  --color-warn-subtle: #fffaeb;
-  --color-warn-line: #fedf89;
-  --color-bad: #d92d20;
-  --color-bad-subtle: #fef3f2;
-  --color-bad-line: #fecdca;
+  --color-accent: light-dark(#0b65d8, #4b93ee);
+  --color-accent-hover: light-dark(#0954b5, #6aa6f1);
+  --color-accent-subtle: light-dark(#edf3fc, #15233a);
+  /* Filled backgrounds under white text (buttons, the caller's bubble): darker in dark mode
+     than the accent used for text, so white text keeps its contrast. */
+  --color-accent-fill: light-dark(#0b65d8, #2a6ccc);
+  --color-accent-fill-hover: light-dark(#0954b5, #3479dc);
+  --color-accent-line: light-dark(#bcd2f3, #26406a);
+  --color-good: light-dark(#1a7a37, #56b870);
+  --color-good-subtle: light-dark(#edf6ef, #13281a);
+  --color-good-line: light-dark(#c4e2cc, #21472c);
+  --color-warn: light-dark(#97560a, #dba547);
+  --color-warn-subtle: light-dark(#fcf5e7, #2b2111);
+  --color-warn-line: light-dark(#efd59f, #4b3917);
+  --color-bad: light-dark(#c4291d, #ee6b5f);
+  --color-bad-subtle: light-dark(#fcf0ef, #321511);
+  --color-bad-line: light-dark(#f3c6c1, #57241c);
+  --color-bad-fill: light-dark(#c4291d, #b9352a);
 
-  --radius-card: 14px;
-  --radius-control: 10px;
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 2px 8px rgb(0 0 0 / 0.04);
+  /* One-series charts: the mark and the baseline (contrast-checked against the surface). */
+  --color-chart: light-dark(#2370cd, #5b9cf0);
+  --color-chart-baseline: light-dark(#c2c1bb, #4a4945);
+
+  --radius-card: 10px;
+  --radius-control: 7px;
+  --shadow-card: 0 1px 2px light-dark(rgb(26 26 24 / 0.05), rgb(0 0 0 / 0.3));
+  --shadow-popover:
+    0 4px 12px light-dark(rgb(26 26 24 / 0.08), rgb(0 0 0 / 0.4)),
+    0 1px 3px light-dark(rgb(26 26 24 / 0.06), rgb(0 0 0 / 0.3));
 }
 
-html {
+:root {
+  color-scheme: light dark;
+}
+
+:root[data-theme="light"] {
   color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 body {
