@@ -2,15 +2,19 @@
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { ActionMenu } from "@/components/action-menu";
 import { useAuth } from "@/components/auth-provider";
+import { useConfirm } from "@/components/confirm";
 import { useSetPageTitle } from "@/components/page-title";
+import { useToast } from "@/components/toast";
 import { Badge, Button, Card, CardHeader, ErrorNotice, inputClass, MobileSaveBar, Spinner } from "@/components/ui";
 import { api, type Tool, type ToolParameter, type ToolTestResult, unwrap } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
 
+import { readableOutput } from "./output";
 import { changesData, secretFields, secretToSend, type ToolDraft } from "./tool-draft";
 import { ToolForm } from "./tool-form";
 
@@ -32,6 +36,8 @@ export function ToolEditor({ toolId }: { toolId: string }) {
 function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
   useSetPageTitle(tool.name);
   const { canManage } = useAuth();
+  const confirm = useConfirm();
+  const toast = useToast();
   const stored: ToolDraft = { name: tool.name, spec: tool.spec, secret: {} };
   const [draft, setDraft] = useState<ToolDraft>(stored);
   const [error, setError] = useState<Error>();
@@ -40,7 +46,9 @@ function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
   const dirty = typedSecret || JSON.stringify({ ...draft, secret: {} }) !== JSON.stringify(stored);
   // Stored credentials no longer apply once the tool needs different ones.
   const credentialsChanged = secretFields(draft.spec).join() !== secretFields(tool.spec).join();
-  const readOnly = !canManage || tool.archived;
+  const editable = canManage && !tool.archived;
+  const formRef = useRef<HTMLFormElement>(null);
+  const formId = `tool-${tool.id}`;
 
   useEffect(() => {
     if (!dirty) return;
@@ -49,11 +57,25 @@ function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  async function run(action: () => Promise<unknown>, fallback: string) {
+  // Ctrl+S / ⌘S saves, as in any editor.
+  useEffect(() => {
+    if (!editable) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        formRef.current?.requestSubmit();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editable]);
+
+  async function run(action: () => Promise<unknown>, done: string, fallback: string) {
     setBusy(true);
     setError(undefined);
     try {
       await action();
+      toast({ message: done });
       onChange();
     } catch (err) {
       setError(asError(err, fallback));
@@ -64,6 +86,7 @@ function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
 
   function save(event: FormEvent) {
     event.preventDefault();
+    if (!dirty || busy) return;
     void run(
       async () =>
         unwrap(
@@ -72,81 +95,121 @@ function Editor({ tool, onChange }: { tool: Tool; onChange: () => void }) {
             body: { name: draft.name, spec: draft.spec, secret: secretToSend(draft) },
           }),
         ),
+      "Tool saved",
       "Could not save the tool",
     );
   }
 
-  function setArchived(archived: boolean) {
-    void run(
+  async function setArchived(archived: boolean) {
+    if (
+      archived &&
+      !(await confirm({
+        title: `Archive ${tool.name}?`,
+        description:
+          "It can no longer be added to agents. Agents already published with it keep it until they are published again.",
+        confirmLabel: "Archive tool",
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    await run(
       async () =>
         unwrap(
           await api.PATCH("/api/tools/{tool_id}", { params: { path: { tool_id: tool.id } }, body: { archived } }),
         ),
+      archived ? "Tool archived" : "Tool restored",
       archived ? "Could not archive the tool" : "Could not restore the tool",
     );
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
-      <form onSubmit={save} className="space-y-4">
-      <Link href="/tools" className="inline-flex items-center gap-1 text-sm text-ink-3 hover:text-ink">
-        <ArrowLeft className="size-4" aria-hidden /> Tools
-      </Link>
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-mono text-[22px] leading-tight font-semibold tracking-tight break-all text-ink lg:text-[26px]">
-            {tool.name}
-          </h1>
-          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-3">
-            Revision {tool.revision} · changed {formatDateTime(tool.updated_at)}
-            {changesData(tool.spec) && <Badge tone="warn">Changes data</Badge>}
-            {tool.archived && <Badge>Archived</Badge>}
-          </p>
-        </div>
-        {canManage && (
-          <div className="flex items-center gap-2">
-            {tool.archived ? (
-              <Button variant="secondary" disabled={busy} onClick={() => setArchived(false)}>
-                Restore
-              </Button>
-            ) : (
-              <>
-                <Button variant="secondary" disabled={busy} onClick={() => setArchived(true)}>
-                  Archive
+    <div className="mx-auto max-w-6xl">
+      <div>
+        <Link href="/tools" className="mb-3 inline-flex items-center gap-1 text-sm text-ink-3 hover:text-ink lg:hidden">
+          <ArrowLeft className="size-4" aria-hidden /> Tools
+        </Link>
+        <header className="mb-5 flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-mono text-[22px] leading-tight font-semibold tracking-tight break-all text-ink">
+                {tool.name}
+              </h1>
+              <Badge>{tool.spec.kind === "database" ? "Database query" : "HTTP request"}</Badge>
+              {changesData(tool.spec) && <Badge tone="warn">Changes data</Badge>}
+              {tool.archived && <Badge>Archived</Badge>}
+            </div>
+            <p className="mt-1 text-sm text-ink-3">
+              Revision {tool.revision} · changed {formatDateTime(tool.updated_at)}
+              {dirty && <span className="text-warn"> · unsaved changes</span>}
+            </p>
+          </div>
+          {canManage && (
+            <div className="flex items-center gap-2">
+              {tool.archived ? (
+                <Button variant="secondary" disabled={busy} onClick={() => void setArchived(false)}>
+                  Restore
                 </Button>
-                <Button type="submit" disabled={busy || !dirty}>
-                  {busy ? "Saving…" : "Save"}
-                </Button>
-              </>
-            )}
+              ) : (
+                <>
+                  {/* Phones save from the bar at the bottom of the form. */}
+                  <Button
+                    type="submit"
+                    form={formId}
+                    disabled={busy || !dirty}
+                    title="Save (Ctrl+S)"
+                    className="max-lg:hidden"
+                  >
+                    {busy ? "Saving…" : "Save"}
+                  </Button>
+                  <ActionMenu
+                    label="More actions"
+                    items={[{ label: "Archive tool…", destructive: true, onSelect: () => void setArchived(true) }]}
+                  />
+                </>
+              )}
+            </div>
+          )}
+        </header>
+        {error && (
+          <div className="mb-4">
+            <ErrorNotice error={error} onDismiss={() => setError(undefined)} />
           </div>
         )}
-      </header>
-      {error && <ErrorNotice error={error} onDismiss={() => setError(undefined)} />}
-      {canManage && !tool.archived && (
-        <p className="text-xs text-ink-3">
-          Published agents keep the version of this tool they were published with until they are published again. New
-          credentials apply to every agent at once.
-        </p>
-      )}
-      <Card>
-        <ToolForm
-          value={draft}
-          readOnly={readOnly}
-          hasStoredSecret={tool.has_secret && !credentialsChanged}
-          onChange={setDraft}
-        />
-      </Card>
-      {canManage && !tool.archived && dirty && (
-        <MobileSaveBar message="Unsaved changes">
-          <Button type="submit" disabled={busy}>
-            {busy ? "Saving…" : "Save"}
-          </Button>
-        </MobileSaveBar>
-      )}
-      </form>
-      {/* Outside the form: pressing Enter in a test field must not save the tool. */}
-      {canManage && !tool.archived && <TestPanel tool={tool} unsaved={dirty} />}
+      </div>
+
+      {/* Wide screens: the form on the left, the test beside it, so a change can be tried at once. */}
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_23rem] lg:items-start">
+        <form id={formId} ref={formRef} onSubmit={save} className="min-w-0 space-y-3">
+          <Card>
+            <ToolForm
+              value={draft}
+              readOnly={!editable}
+              hasStoredSecret={tool.has_secret && !credentialsChanged}
+              onChange={setDraft}
+            />
+          </Card>
+          {editable && (
+            <p className="px-1 text-xs text-ink-3">
+              Published agents keep the version of this tool they were published with until they are published again.
+              New credentials apply to every agent at once.
+            </p>
+          )}
+          {editable && dirty && (
+            <MobileSaveBar message="Unsaved changes">
+              <Button type="submit" disabled={busy}>
+                {busy ? "Saving…" : "Save"}
+              </Button>
+            </MobileSaveBar>
+          )}
+        </form>
+        {/* Outside the form: pressing Enter in a test field must not save the tool. */}
+        {editable && (
+          <div className="lg:sticky lg:top-0">
+            <TestPanel tool={tool} unsaved={dirty} />
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -198,11 +261,16 @@ function TestPanel({ tool, unsaved }: { tool: Tool; unsaved: boolean }) {
 
   return (
     <Card>
-      <CardHeader title="Test" />
+      <CardHeader title="Try it" />
       <div className="space-y-3 px-5 py-4">
         <p className="text-xs text-ink-3">
-          Runs the saved tool for real ({tool.spec.kind === "database" ? "a read-only query" : "a real request"}){unsaved && " (save your changes first to test them)"}.
+          Runs the saved tool for real, as an agent would ({tool.spec.kind === "database" ? "a database query" : "a real request"}).
         </p>
+        {unsaved && (
+          <p className="rounded-control border border-warn-line bg-warn-subtle px-3 py-2 text-xs text-warn">
+            You have unsaved changes: the test uses the saved version. Save first to try them.
+          </p>
+        )}
         {parameters.map((parameter) => (
           <div key={parameter.name}>
             {parameter.type === "boolean" ? (
@@ -226,7 +294,7 @@ function TestPanel({ tool, unsaved }: { tool: Tool; unsaved: boolean }) {
                     id={`test-${parameter.name}`}
                     value={String(values[parameter.name] ?? "")}
                     onChange={(e) => setValues({ ...values, [parameter.name]: e.target.value })}
-                    className={`${inputClass} sm:w-80`}
+                    className={inputClass}
                   >
                     <option value="">—</option>
                     {parameter.enum.map((option) => (
@@ -241,7 +309,7 @@ function TestPanel({ tool, unsaved }: { tool: Tool; unsaved: boolean }) {
                     value={String(values[parameter.name] ?? "")}
                     placeholder={parameter.description}
                     onChange={(e) => setValues({ ...values, [parameter.name]: e.target.value })}
-                    className={`${inputClass} sm:w-80`}
+                    className={inputClass}
                   />
                 )}
               </>
@@ -264,6 +332,7 @@ function TestPanel({ tool, unsaved }: { tool: Tool; unsaved: boolean }) {
           variant="secondary"
           disabled={running || missingSecret || (writes && !acknowledged)}
           onClick={() => void test()}
+          className="w-full"
         >
           {running ? "Running…" : "Run test"}
         </Button>
@@ -277,7 +346,7 @@ function TestPanel({ tool, unsaved }: { tool: Tool; unsaved: boolean }) {
             </div>
             <p className="text-xs text-ink-3">What the agent would receive:</p>
             <pre className="max-h-80 overflow-auto rounded-control border border-line bg-subtle p-3 text-xs whitespace-pre-wrap text-ink">
-              {result.output}
+              {readableOutput(result.output)}
             </pre>
           </div>
         )}
