@@ -183,16 +183,38 @@ export function EmptyState({ icon, title, children }: { icon?: ReactNode; title:
 }
 
 /**
- * Phones: keeps a form's save action in reach while scrolling a long form, above the tab bar.
- * Wide screens use the form's own buttons.
+ * Keeps a form's save action in reach while scrolling a long form (above the tab bar on phones).
+ * `phonesOnly`: wide screens use the form's own buttons instead.
  */
-export function MobileSaveBar({ message, children }: { message?: ReactNode; children: ReactNode }) {
+export function SaveBar({
+  message,
+  children,
+  phonesOnly = false,
+}: {
+  message?: ReactNode;
+  children: ReactNode;
+  phonesOnly?: boolean;
+}) {
   return (
     // The page's bottom padding already clears the tab bar, and sticky offsets count from it.
-    <div className="sticky bottom-0 z-20 mt-4 flex items-center gap-3 rounded-card border border-line bg-surface/95 p-3 shadow-lg backdrop-blur lg:hidden">
+    <div
+      className={cx(
+        "sticky bottom-0 z-20 mt-4 flex items-center gap-3 rounded-card border border-line bg-surface/95 p-3 shadow-popover backdrop-blur",
+        phonesOnly && "lg:hidden",
+      )}
+    >
       {message && <p className="min-w-0 flex-1 text-sm text-ink-2">{message}</p>}
       <div className={cx("flex shrink-0 gap-2", !message && "flex-1")}>{children}</div>
     </div>
+  );
+}
+
+/** Phones only: see SaveBar. */
+export function MobileSaveBar({ message, children }: { message?: ReactNode; children: ReactNode }) {
+  return (
+    <SaveBar message={message} phonesOnly>
+      {children}
+    </SaveBar>
   );
 }
 
