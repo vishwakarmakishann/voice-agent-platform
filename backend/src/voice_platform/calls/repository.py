@@ -538,7 +538,9 @@ class OrgCallRepository:
             ).one()
             latency[name] = {"avg": row[0], "p50": row[1], "p95": row[2], "samples": row[3]}
 
-        day = func.date_trunc("day", Call.created_at)
+        # UTC calendar days, whatever the database session's time zone is (the dashboard labels
+        # the chart UTC; date_trunc would use the session's zone).
+        day = func.date(func.timezone("UTC", Call.created_at))
         per_day = await self.db.execute(
             select(day, func.count()).where(in_range).group_by(day).order_by(day)
         )
