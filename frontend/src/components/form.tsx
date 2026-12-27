@@ -1,9 +1,19 @@
 import type { ReactNode } from "react";
 
-/** A titled group of fields in a long form card. */
-export function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+/** A titled group of fields in a long form card; `id` makes it a link target (section menus). */
+export function Section({
+  id,
+  title,
+  description,
+  children,
+}: {
+  id?: string;
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
   return (
-    <fieldset className="space-y-3 border-t border-line px-5 py-5 first:border-t-0">
+    <fieldset id={id} className="scroll-mt-4 space-y-3 border-t border-line px-5 py-5 first:border-t-0">
       <legend className="sr-only">{title}</legend>
       <div>
         <h3 className="text-[15px] font-semibold text-ink">{title}</h3>

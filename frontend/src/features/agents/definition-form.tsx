@@ -11,6 +11,17 @@ import { type AsyncState, useAsync } from "@/lib/use-async";
 import { LanguagePicker, type ModelList, ModelPicker, useModelList } from "./model-picker";
 
 type Turn = AgentDefinition["turn_handling"];
+
+/** The form's sections, in order, for a section menu (ids match the sections below). */
+export const DEFINITION_SECTIONS = [
+  { id: "conversation", title: "Conversation" },
+  { id: "speech-to-text", title: "Speech-to-text" },
+  { id: "language-model", title: "Language model" },
+  { id: "voice", title: "Voice" },
+  { id: "turn-taking", title: "Turn taking" },
+  { id: "tools", title: "Tools" },
+  { id: "time-and-recording", title: "Time and recording" },
+] as const;
 const MAX_MODELS = 5;
 const TIMEZONES = Intl.supportedValuesOf("timeZone");
 
@@ -418,7 +429,7 @@ export function DefinitionForm({
 
   return (
     <div className={cx(readOnly && "[&_input]:bg-subtle [&_select]:bg-subtle [&_textarea]:bg-subtle")}>
-      <Section title="Conversation" description="What the agent says and how it behaves.">
+      <Section id="conversation" title="Conversation" description="What the agent says and how it behaves.">
         <Field id="prompt" label="Prompt" hint={`${value.prompt.length.toLocaleString()} / 20,000 characters`}>
           <textarea
             id="prompt"
@@ -457,7 +468,7 @@ export function DefinitionForm({
         </Field>
       </Section>
 
-      <Section title="Speech-to-text">
+      <Section id="speech-to-text" title="Speech-to-text">
         {readOnly ? (
           <div className="grid gap-3 sm:grid-cols-3">
             <Field id="stt-provider" label="Provider">
@@ -475,7 +486,7 @@ export function DefinitionForm({
         )}
       </Section>
 
-      <Section
+      <Section id="language-model"
         title="Language model"
         description="Fallbacks are tried in order when the model before them errors or times out."
       >
@@ -520,7 +531,7 @@ export function DefinitionForm({
         )}
       </Section>
 
-      <Section title="Voice (text-to-speech)">
+      <Section id="voice" title="Voice (text-to-speech)">
         {readOnly ? (
           <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
             <Field id="tts-provider" label="Provider">
@@ -535,7 +546,7 @@ export function DefinitionForm({
         )}
       </Section>
 
-      <Section
+      <Section id="turn-taking"
         title="Turn taking"
         description="When the agent decides the caller has finished, and when the caller can interrupt it."
       >
@@ -620,7 +631,7 @@ export function DefinitionForm({
         </p>
       </Section>
 
-      <Section title="Tools" description="What the agent can do besides talking. Add your own on the Tools page.">
+      <Section id="tools" title="Tools" description="What the agent can do besides talking. Add your own on the Tools page.">
         <AgentTools
           builtins={value.tools ?? []}
           customTools={value.custom_tools ?? []}
@@ -632,7 +643,7 @@ export function DefinitionForm({
         />
       </Section>
 
-      <Section title="Time and recording">
+      <Section id="time-and-recording" title="Time and recording">
         <Field id="timezone" label="Timezone" hint="An IANA name, e.g. Asia/Kolkata.">
           <input
             id="timezone"
