@@ -243,3 +243,18 @@ export function SearchInput({
     </div>
   );
 }
+
+/** Placeholder rows in the shape of a list while it loads (instead of a spinner). */
+export function ListSkeleton({ rows = 4 }: { rows?: number }) {
+  return (
+    <div role="status" aria-label="Loading" className="divide-y divide-line">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex items-center gap-4 px-4 py-3.5">
+          <span className="h-3.5 w-1/3 animate-pulse rounded bg-subtle" />
+          <span className="h-3.5 w-1/4 animate-pulse rounded bg-subtle" />
+          <span className="ml-auto h-3.5 w-24 animate-pulse rounded bg-subtle" />
+        </div>
+      ))}
+    </div>
+  );
+}

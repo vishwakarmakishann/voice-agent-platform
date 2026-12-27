@@ -7,6 +7,7 @@ import { type FormEvent, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { Dialog } from "@/components/dialog";
+import { SortHeader, useSort } from "@/components/sortable";
 import {
   Badge,
   Button,
@@ -15,14 +16,22 @@ import {
   ErrorNotice,
   inputClass,
   linkRowClass,
+  ListSkeleton,
   PageHeader,
   RowLink,
   SearchInput,
-  Spinner,
 } from "@/components/ui";
 import { type AgentSummary, api, unwrap } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/format";
 import { useAsync } from "@/lib/use-async";
+
+type Column = "name" | "published" | "updated";
+
+function sortValue(agent: AgentSummary, column: Column): string | number | null {
+  if (column === "name") return agent.name;
+  if (column === "published") return agent.published_at ?? null;
+  return agent.updated_at;
+}
 
 function matches(agent: AgentSummary, query: string): boolean {
   return agent.name.toLowerCase().includes(query.trim().toLowerCase());
@@ -38,7 +47,11 @@ export function AgentList() {
     `agents:${showArchived}`,
   );
   const all = agents.data ?? [];
-  const shown = all.filter((agent) => matches(agent, query));
+  const { sorted: shown, sort, toggle } = useSort<AgentSummary, Column>(
+    all.filter((agent) => matches(agent, query)),
+    sortValue,
+    { key: "name", direction: "asc" },
+  );
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -68,9 +81,7 @@ export function AgentList() {
       {agents.error && <ErrorNotice error={agents.error} onRetry={agents.reload} />}
       <Card className="overflow-hidden">
         {agents.loading && !agents.data ? (
-          <div className="px-5">
-            <Spinner />
-          </div>
+          <ListSkeleton />
         ) : all.length === 0 ? (
           <EmptyState icon={<Bot className="size-8" aria-hidden />} title="No agents yet">
             {canManage ? (
@@ -87,9 +98,9 @@ export function AgentList() {
           <table className="data-table w-full text-sm">
             <thead className="border-b border-line text-left text-xs text-ink-3">
               <tr>
-                <th className="px-4 py-2.5 font-medium">Agent</th>
-                <th className="px-4 py-2.5 font-medium">Published</th>
-                <th className="px-4 py-2.5 font-medium">Last change</th>
+                <SortHeader label="Agent" column="name" sort={sort} onSort={toggle} />
+                <SortHeader label="Published" column="published" sort={sort} onSort={toggle} />
+                <SortHeader label="Last change" column="updated" sort={sort} onSort={toggle} />
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
