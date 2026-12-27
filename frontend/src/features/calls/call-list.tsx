@@ -2,12 +2,25 @@
 
 import { RefreshCw, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { useConfirm } from "@/components/confirm";
 import { Sheet } from "@/components/sheet";
-import { Button, Card, cx, EmptyState, ErrorNotice, inputClass, PageHeader, Spinner, StatusBadge } from "@/components/ui";
+import { useToast } from "@/components/toast";
+import {
+  Button,
+  Card,
+  cx,
+  EmptyState,
+  ErrorNotice,
+  inputClass,
+  linkRowClass,
+  ListSkeleton,
+  PageHeader,
+  RowLink,
+  StatusBadge,
+} from "@/components/ui";
 import { api, type CallSummary, unwrap } from "@/lib/api/client";
 import type { paths } from "@/lib/api/schema";
 import { formatDateTime, formatDuration, formatMs, humanize } from "@/lib/format";
@@ -110,7 +123,8 @@ function CallCard({
 }
 
 export function CallList() {
-  const router = useRouter();
+  const confirm = useConfirm();
+  const toast = useToast();
   const { canManage } = useAuth();
   const [filters, setFilters] = useState<Filters>({ deleted: "exclude" });
   const agents = useAsync(
@@ -141,20 +155,41 @@ export function CallList() {
     }
   }
 
+  async function setDeleted(call: CallSummary, deleted: boolean) {
+    const path = { params: { path: { call_id: call.id } } };
+    unwrap(deleted ? await api.DELETE("/api/calls/{call_id}", path) : await api.POST("/api/calls/{call_id}/restore", path));
+    first.reload();
+  }
+
+  function onFailure(err: unknown) {
+    toast({ message: err instanceof Error ? err.message : "Action failed", tone: "error" });
+  }
+
   async function toggleDeleted(call: CallSummary) {
-    const restoring = Boolean(call.deleted_at);
-    if (!restoring && !window.confirm("Delete this call? An admin can restore it from Deleted calls.")) return;
-    setActionError(undefined);
+    const deleting = !call.deleted_at;
+    if (
+      deleting &&
+      !(await confirm({
+        title: "Delete this call?",
+        description: "It disappears from Call History. An admin can restore it from Deleted calls.",
+        confirmLabel: "Delete call",
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     try {
-      const path = { params: { path: { call_id: call.id } } };
-      unwrap(
-        restoring
-          ? await api.POST("/api/calls/{call_id}/restore", path)
-          : await api.DELETE("/api/calls/{call_id}", path),
+      await setDeleted(call, deleting);
+      toast(
+        deleting
+          ? {
+              message: "Call deleted",
+              action: { label: "Undo", onClick: () => void setDeleted(call, false).catch(onFailure) },
+            }
+          : { message: "Call restored" },
       );
-      first.reload();
     } catch (err) {
-      setActionError(err instanceof Error ? err : new Error("Action failed"));
+      onFailure(err);
     }
   }
 
@@ -251,8 +286,7 @@ export function CallList() {
 
   return (
     <div className="mx-auto max-w-7xl">
-      {/* Phones: no outer card, the calls are cards themselves. */}
-      <Card className="max-lg:border-0 max-lg:bg-transparent max-lg:shadow-none lg:p-8">
+      <div>
         <PageHeader
           title="Calls"
           description="Every call the agent handled, with recordings, latency, tools and diagnostics."
@@ -265,7 +299,7 @@ export function CallList() {
         />
 
         <form
-          className="mb-4 flex items-center gap-2 lg:mb-5 lg:flex-wrap"
+          className="mb-3 flex items-center gap-2 lg:flex-wrap"
           onSubmit={(e) => {
             e.preventDefault();
             setFilters((f) => ({ ...f, q: search.trim() || undefined }));
@@ -323,7 +357,9 @@ export function CallList() {
         )}
 
         {first.loading && !first.data ? (
-          <Spinner />
+          <Card>
+            <ListSkeleton rows={6} />
+          </Card>
         ) : calls.length === 0 ? (
           <EmptyState title={filtered ? "No calls match these filters" : "No calls yet"}>
             {!filtered && (
@@ -341,37 +377,29 @@ export function CallList() {
             ))}
           </ul>
         ) : (
-          <div className="overflow-x-auto rounded-card border border-line">
+          <div className="overflow-x-auto rounded-card border border-line bg-surface shadow-card">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-line bg-subtle text-[11px] font-semibold tracking-[0.06em] text-ink-3 uppercase">
+              <thead className="border-b border-line text-xs text-ink-3">
                 <tr>
-                  <th className="px-3 py-3">Status</th>
-                  <th className="px-3 py-3">Call</th>
-                  <th className="px-3 py-3">Started</th>
-                  <th className="px-3 py-3 text-right">Duration</th>
-                  <th className="px-3 py-3 text-right">Latency</th>
-                  <th className="hidden px-3 py-3 xl:table-cell">Providers</th>
-                  <th className="px-3 py-3 text-right">Turns</th>
-                  <th className="px-3 py-3 text-right">Errors</th>
-                  {canManage && <th className="px-3 py-3"><span className="sr-only">Actions</span></th>}
+                  <th className="px-3 py-2.5 font-medium">Status</th>
+                  <th className="px-3 py-2.5 font-medium">Call</th>
+                  <th className="px-3 py-2.5 font-medium">Started</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Duration</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Latency</th>
+                  <th className="hidden px-3 py-2.5 font-medium xl:table-cell">Providers</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Turns</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Errors</th>
+                  {canManage && <th className="px-3 py-2.5"><span className="sr-only">Actions</span></th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {calls.map((call) => (
-                  <tr
-                    key={call.id}
-                    onClick={() => router.push(`/calls/${call.id}`)}
-                    className="cursor-pointer align-top hover:bg-subtle/70"
-                  >
+                  <tr key={call.id} className={cx(linkRowClass, "align-top")}>
                     <td className="px-3 py-3.5"><StatusBadge value={call.status} /></td>
                     <td className="w-full max-w-0 min-w-56 px-3 py-3.5">
-                      <Link
-                        href={`/calls/${call.id}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className="font-mono text-[13px] font-semibold text-ink hover:text-accent"
-                      >
+                      <RowLink href={`/calls/${call.id}`} className="font-mono text-[13px] font-semibold text-ink">
                         {call.id.slice(0, 8)}
-                      </Link>
+                      </RowLink>
                       {call.agent_name && <span className="ml-2 text-xs text-ink-3">{call.agent_name}</span>}
                       <p className="mt-0.5 truncate text-ink-3" title={call.summary ?? undefined}>
                         {call.summary ?? (call.analysis_status === "completed" ? "—" : `Analysis ${humanize(call.analysis_status).toLowerCase()}`)}
@@ -397,13 +425,10 @@ export function CallList() {
                       <td className="px-3 py-3.5 text-right">
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void toggleDeleted(call);
-                          }}
+                          onClick={() => void toggleDeleted(call)}
                           aria-label={call.deleted_at ? "Restore call" : "Delete call"}
                           title={call.deleted_at ? "Restore" : "Delete"}
-                          className="rounded-control border border-line p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                          className="relative z-10 rounded-control p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
                         >
                           {call.deleted_at ? <RotateCcw className="size-4" /> : <Trash2 className="size-4" />}
                         </button>
@@ -423,7 +448,7 @@ export function CallList() {
             </Button>
           </div>
         )}
-      </Card>
+      </div>
     </div>
   );
 }

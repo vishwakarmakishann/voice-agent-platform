@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type ReactNode, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { useConfirm } from "@/components/confirm";
 import { Badge, Button, Card, CardHeader, cx, EmptyState, ErrorNotice, Spinner, StatusBadge } from "@/components/ui";
 import { api, type CallDetail, type Schemas, unwrap } from "@/lib/api/client";
 import { errorOutcome, errorSourceLabel, groupRepeatedErrors } from "@/lib/errors";
@@ -63,6 +64,7 @@ function CopyId({ id }: { id: string }) {
 function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }) {
   const { canManage } = useAuth();
   const [tab, setTab] = useState<Tab>("timeline");
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<Error>();
   const path = { params: { path: { call_id: call.id } } };
@@ -130,10 +132,14 @@ function CallBody({ call, onChange }: { call: CallDetail; onChange: () => void }
                 <Button
                   variant="danger"
                   disabled={busy}
-                  onClick={() => {
-                    if (window.confirm("Delete this call? An admin can restore it from Deleted calls.")) {
-                      void run(() => api.DELETE("/api/calls/{call_id}", path));
-                    }
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: "Delete this call?",
+                      description: "It disappears from Call History. An admin can restore it from Deleted calls.",
+                      confirmLabel: "Delete call",
+                      destructive: true,
+                    });
+                    if (ok) void run(() => api.DELETE("/api/calls/{call_id}", path));
                   }}
                 >
                   Delete
