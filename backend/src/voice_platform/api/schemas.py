@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -241,7 +241,7 @@ class LatencyStat(BaseModel):
 
 
 class DayCount(BaseModel):
-    day: datetime
+    day: date  # a UTC calendar day
     count: int
 
 

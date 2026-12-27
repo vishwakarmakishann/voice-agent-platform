@@ -1717,7 +1717,7 @@
             "type": "integer"
           },
           "day": {
-            "format": "date-time",
+            "format": "date",
             "title": "Day",
             "type": "string"
           }

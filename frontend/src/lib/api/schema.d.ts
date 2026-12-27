@@ -1141,7 +1141,7 @@ export interface components {
             count: number;
             /**
              * Day
-             * Format: date-time
+             * Format: date
              */
             day: string;
         };

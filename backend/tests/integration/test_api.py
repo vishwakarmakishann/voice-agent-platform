@@ -6,12 +6,12 @@ import hashlib
 import json
 import uuid
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
 from livekit import api as lkapi
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from tests.conftest import ADMIN_PASSWORD, OTHER_PASSWORD, VIEWER_PASSWORD, AgentRef, login
 from tests.factories import agent_settings, call_config
@@ -499,6 +499,26 @@ async def test_stats(
         },
     )
     assert bad.status_code == 400
+
+
+async def test_calls_per_day_are_utc_days_whatever_the_database_time_zone(
+    users: dict[str, User], orgs: dict[str, Organization], agents: dict[str, AgentRef], db: Database
+) -> None:
+    late = datetime(2026, 12, 26, 20, 0, tzinfo=UTC)  # already Dec 27 in India
+    async with db.session() as session:
+        call = await OrgCallRepository(session, orgs["acme"].id).create_web_call(
+            "room-late",
+            users["admin"].id,
+            agent_id=agents["acme"].id,
+            agent_version_id=agents["acme"].version_id,
+        )
+        call.created_at = late
+    async with db.session() as session:
+        await session.execute(text("SET LOCAL timezone = 'Asia/Kolkata'"))
+        stats = await OrgCallRepository(session, orgs["acme"].id).stats(
+            late - timedelta(days=1), late + timedelta(days=1)
+        )
+    assert stats["calls_per_day"] == [{"day": date(2026, 12, 26), "count": 1}]
 
 
 # -- webhooks & health --------------------------------------------------------
